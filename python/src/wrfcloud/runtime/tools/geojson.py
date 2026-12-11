@@ -148,9 +148,19 @@ class GeoJson:
 
         # get the latitude and longitude grids
         grid_lat = MaskedArray(wrf.select(shortName='nlat')[0].values)
-        grid_lon = MaskedArray(wrf.select(shortName='elon')[0].values) - 360
+        grid_lon = self._normalize_longitude(MaskedArray(wrf.select(shortName='elon')[0].values))
 
         return grid, grid_lat, grid_lon
+
+    @staticmethod
+    def _normalize_longitude(lon: MaskedArray) -> MaskedArray:
+        """
+        Convert longitudes to the range [-180, 180).  UPP writes east longitude in 0-360, so a fixed
+        offset of 360 is wrong for domains east of the prime meridian (36E would become -324).
+        :param lon: Longitudes in any range
+        :return: Longitudes in [-180, 180)
+        """
+        return ((lon + 180) % 360) - 180
 
     def _read_2d_from_grib(self, wrf: Any) -> MaskedArray:
         """
