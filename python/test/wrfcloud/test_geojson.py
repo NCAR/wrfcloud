@@ -120,3 +120,13 @@ def test_product_levels_are_ordered_and_usable() -> None:
             assert levels == sorted(set(levels)), f"Levels not increasing for {product.get('netcdf', product)}"
         if 'range' not in product and not levels and 'contour_interval' not in product:
             pytest.fail(f'Product has no range, interval or levels: {product}')
+
+
+def test_renamed_palettes_resolve_by_old_and_new_name() -> None:
+    """
+    Jobs stored before the palette rename carry the old names; they must give the same colors as the new names
+    """
+    renames = {'t2_colorbar': 'T_surface_1000', 'rh_aloft': 'RH_925_850_700_500_300_250_100',
+               'cloud_cover': 'Cloud_cover_low_mid_high', 'ws_250': 'WS_300_250_100', 'cape': 'CAPE'}
+    for old, new in renames.items():
+        assert ColorsPalette(old).color_values == ColorsPalette(new).color_values

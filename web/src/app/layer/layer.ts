@@ -1,7 +1,7 @@
 import {Component, Input, OnInit} from '@angular/core';
 import {WrfLayerGroup} from "../client-api";
 import {WrfViewerComponent} from "../wrf-viewer/wrf-viewer";
-import {legendGradient, legendMax, legendTicks, LegendTick} from "./legend-gradient";
+import {legendMax, legendTicks, LegendTick} from "./legend-gradient";
 import {Palette} from '@ncar/colors';
 
 

@@ -27,7 +27,7 @@ dependencies = [
     "requests==2.32.5",
     "pytz==2026.1.post1",
     "pygrib==2.1.8",
-    "colors @ git+https://github.com/NCAR/colors.git@ea61ea7047d5535a53742a460c7dd39dc204169e#subdirectory=python/src",
+    "ncarcolors @ git+https://github.com/NCAR/colors.git@81e9e45461d0b0b7ca942faf934207ac7d318015#subdirectory=python/src",
 ]
 
 [project.optional-dependencies]
