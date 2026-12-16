@@ -21,6 +21,7 @@
     "@angular/platform-browser": "^21.2.4",
     "@angular/platform-browser-dynamic": "^21.2.4",
     "@angular/router": "^21.2.4",
+    "@ncar/colors": "2.0.0-rc2",
     "ol": "^6.15.1",
     "proj4": "^2.9.0",
     "rxjs": "~7.5.0",
