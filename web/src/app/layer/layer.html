@@ -30,8 +30,7 @@
       }
     </div>
   </div>
-}
-@if (layerGroup && mode === 'legend' && layerGroup.visible && layerGroup.progress >= 100) {
+} @else if (layerGroup && mode === 'legend' && layerGroup.visible && layerGroup.progress >= 100) {
   <div class="layer-legend-under-map">
     <div class="layer-legend-name">{{layerGroup.display_name}}</div>
     <div class="layer-color-legend" [style.background-image]="legendBackground()">

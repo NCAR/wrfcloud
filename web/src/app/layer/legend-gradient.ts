@@ -1,4 +1,4 @@
-import {Palette as ColorsPalette, intToHex} from '@ncar/colors';
+import {Palette as ColorsPalette} from '@ncar/colors';
 import {Palette} from '../client-api';
 
 /** Palette colors by name, so the colors package is asked once per palette (and warns once about an unknown name) */
@@ -57,38 +57,6 @@ export function legendMax(palette: Palette): number
 
 
 /**
- * Build the CSS background for a layer's color legend.
- *
- * With a contour interval or explicit levels the legend has one solid band per map color, matching the polygons drawn on the map
- * (the backend draws one extra region below the minimum and one above the last level, which are not part of the bar).
- * Without one it is a smooth gradient of the palette's colors.
- *
- * @param palette Palette details from the layer
- * @returns A CSS background-image value, or null if the palette is unknown (use the palette-<name> CSS class instead)
- */
-export function legendGradient(palette: Palette): string|null
-{
-  const colors: number[][]|undefined = paletteColors(palette.palette_name);
-  if (colors === undefined)
-    return null;
-  const base: ColorsPalette = new ColorsPalette();
-  base.colorValues = colors;
-
-  /* number of contour levels on the map: an explicit list, or evenly spaced levels from the range and interval */
-  const levelCount: number = palette.levels ? palette.levels.length :
-    (palette.contour_interval ? contourLevelCount(palette.min_value, palette.max_value, palette.contour_interval) : 0);
-  if (levelCount === 0)
-    return `linear-gradient(90deg, ${colors.map(intToHex).join(', ')})`;
-
-  /* one color per map region, then drop the under and over regions, which are not part of the bar */
-  const regions: number[][] = base.interpolate(levelCount + 1).colorValues!;
-  const bands: ColorsPalette = new ColorsPalette();
-  bands.colorValues = regions.length > 2 ? regions.slice(1, -1) : regions;
-  return bands.getLinearGradient();
-}
-
-
-/**
  * A labeled tick on the legend bar
  */
 export interface LegendTick
@@ -128,7 +96,7 @@ export function legendLevels(palette: Palette): number[]
 /**
  * Get the labeled ticks for a layer's color legend.
  *
- * The bar draws one equal-width band between each pair of neighboring contour levels (see legendGradient), so level k sits at
+ * The bar draws one equal-width band between each pair of neighboring contour levels (see legendBackground in layer.ts), so level k sits at
  * k / (number of levels - 1) along the bar even when the levels themselves are unevenly spaced. When there are too many levels to
  * label, every n-th one is labeled and the highest level is always labeled.
  *
