@@ -121,3 +121,23 @@ def test_run_downloads_geo_em_for_every_domain(tmp_path):
         run._load_model_configuration(job)
     keys = [call.args[1] for call in s3.download_file.call_args_list]
     assert keys == [f'configurations/kansas/geo_em.d0{n}.nc' for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize('domains', [1, 3])
+def test_only_the_innermost_domain_writes_history_files(tmp_path, domains, monkeypatch):
+    # with a single value WRF writes wrfout files for the first domain only (the nests had no output).  Only the
+    # innermost domain is post-processed, so it is the only one that writes history files.
+    from wrfcloud.runtime.tools.make_wrf_namelist import make_wrf_namelist
+    job = _job(tmp_path, domains)
+    job.job_id = 'WTEST'
+    for field, value in (('start_date', '2026-01-01_00:00:00'), ('end_date', '2026-01-01_06:00:00'),
+                         ('start_year', '2026'), ('start_month', '01'), ('start_day', '01'), ('start_hour', '00'),
+                         ('end_year', '2026'), ('end_month', '01'), ('end_day', '01'), ('end_hour', '06'),
+                         ('run_hours', 6), ('input_freq_sec', 10800), ('output_freq_min', 60)):
+        setattr(job, field, value)
+    out = tmp_path / 'out'
+    out.mkdir()
+    monkeypatch.chdir(out)
+    namelist = make_wrf_namelist(job)
+    assert namelist['time_control']['history_interval'] == [0] * (domains - 1) + [60]
+    assert len(namelist['time_control']['start_hour']) == domains

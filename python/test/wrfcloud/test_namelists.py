@@ -110,3 +110,9 @@ def test_physics_and_dynamics_options_have_one_value_per_domain():
 
 def _as_list(value) -> list:
     return value if isinstance(value, list) else [value]
+
+
+def test_only_the_innermost_domain_writes_history_files():
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    nml = f90nml.reads(make_wrf_namelist_text(plan, 'tropical'))
+    assert nml['time_control']['history_interval'] == [0, 0, 60]

@@ -105,7 +105,8 @@ def make_wrf_namelist_text(plan: DomainPlan, physics_suite: str) -> str:
             'end_year': [2022] * count, 'end_month': [6] * count, 'end_day': [2] * count, 'end_hour': [0] * count,
             'interval_seconds': 3600,
             'input_from_file': [True] * count,
-            'history_interval': [60] * count,
+            # only the innermost domain writes history files: it is the only one that is post-processed
+            'history_interval': [0] * (count - 1) + [60],
             'frames_per_outfile': [1] * count,
             'restart': False,
             'restart_interval': 3600,
