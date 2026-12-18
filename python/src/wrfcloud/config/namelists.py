@@ -7,6 +7,7 @@ in every date list, so every per-domain list below has max_dom entries.
 """
 
 import io
+from collections import OrderedDict
 from typing import Any, Dict, List
 
 import f90nml
@@ -31,10 +32,14 @@ PLACEHOLDER_END: str = '2022-06-02_00:00:00'
 
 def _to_text(namelist: Dict[str, Dict[str, Any]]) -> str:
     """
-    Format a dictionary of namelist sections as namelist text
+    Format a dictionary of namelist sections as namelist text, keeping the sections in the order given.
+
+    The order matters: WPS programs read the groups in sequence without rewinding (geogrid reads &share and then
+    &geogrid), so &share has to come before &geogrid.  f90nml sorts the sections alphabetically unless it is given an
+    OrderedDict.
     """
     buffer = io.StringIO()
-    f90nml.Namelist(namelist).write(buffer)
+    f90nml.Namelist(OrderedDict((name, OrderedDict(values)) for name, values in namelist.items())).write(buffer)
     return buffer.getvalue()
 
 

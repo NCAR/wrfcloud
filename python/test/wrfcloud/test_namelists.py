@@ -70,3 +70,19 @@ def test_single_domain_keeps_cumulus():
     nml = f90nml.reads(make_wrf_namelist_text(plan, 'tropical'))
     assert nml['domains']['max_dom'] == 1
     assert nml['physics']['cu_physics'] in (16, [16])
+
+
+def _groups(text: str) -> list:
+    return [line[1:].strip() for line in text.splitlines() if line.startswith('&')]
+
+
+def test_wps_groups_are_in_the_order_the_wps_programs_read_them():
+    # geogrid.exe reads &share then &geogrid without rewinding: with &geogrid first it hits end-of-file
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    assert _groups(make_wps_namelist_text(plan, 'mid-latitude')) == ['share', 'geogrid', 'ungrib', 'metgrid']
+
+
+def test_wrf_groups_are_in_the_usual_order():
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    assert _groups(make_wrf_namelist_text(plan, 'tropical')) == [
+        'time_control', 'domains', 'physics', 'fdda', 'dynamics', 'bdy_control', 'diags', 'grib2', 'namelist_quilt']
