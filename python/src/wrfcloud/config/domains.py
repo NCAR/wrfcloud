@@ -1,8 +1,9 @@
 """
 Build the nested WRF domains for a basic-mode configuration.
 
-The user draws only the innermost domain (a latitude/longitude box) and picks a grid resolution. The outer domains are
-built automatically so that the model downscales properly from the GFS input data (about 28 km):
+The user draws only the innermost domain (a latitude/longitude box) and picks a grid resolution from the choices for
+the input data source. The outer domains are built automatically so that the model downscales properly from the input
+data.  For GFS (about 28 km):
 
     10 km -> 1 domain, 3.3 km -> 2 domains, 1.1 km -> 3 domains    (all 3:1 nests)
 
@@ -15,12 +16,35 @@ The numbers below are settings, not rules.  Change them here.
 
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-# resolutions offered to the user, in meters, coarsest to finest.  Each step is a 3:1 nest.
 PARENT_GRID_RATIO: int = 3
-OUTER_DX_M: float = 10000.0
-RESOLUTIONS_M: Tuple[float, ...] = (10000.0, 10000.0 / 3, 10000.0 / 9)
+
+
+@dataclass(frozen=True)
+class DataSource:
+    """
+    An input data source and the resolutions that can be downscaled from it.  The outermost domain is the coarsest
+    resolution, and each finer resolution is another 3:1 nest, so the choices are outer_dx_m / 3**n.
+    """
+    name: str
+    outer_dx_m: float       # grid spacing of the outermost domain, meters
+    n_resolutions: int      # number of resolutions offered (the user picks the innermost domain's)
+
+    @property
+    def resolutions_m(self) -> Tuple[float, ...]:
+        """
+        The resolution choices in meters, coarsest first.  Choice n (counting from 1) has n domains.
+        """
+        return tuple(self.outer_dx_m / PARENT_GRID_RATIO ** i for i in range(self.n_resolutions))
+
+
+# Input data sources.  GFS is about 28 km, so 10 km is the coarsest domain worth running.  To add a source, add an entry
+# here (and make the runtime able to fetch and ungrib it).
+DATA_SOURCES: Dict[str, DataSource] = {
+    'GFS': DataSource('GFS', 10000.0, 3),       # 10 km, 3.3 km, 1.1 km
+}
+DEFAULT_DATA_SOURCE: str = 'GFS'
 
 # nest placement
 BUFFER_FRACTION: float = 1 / 6      # of the parent's width, per side
@@ -150,21 +174,25 @@ def _parent_size(child_points: int, need_valid_size: bool) -> Tuple[int, int]:
     return covered + 2 * buffer + 1, buffer
 
 
-def build_domains(south: float, north: float, west: float, east: float, resolution_m: float) -> DomainPlan:
+def build_domains(south: float, north: float, west: float, east: float, resolution_m: float,
+                  data_source: str = DEFAULT_DATA_SOURCE) -> DomainPlan:
     """
     Build the nested domains for the box the user drew.
     :param south: Southern edge of the box (degrees north)
     :param north: Northern edge of the box
     :param west: Western edge of the box (degrees east)
     :param east: Eastern edge of the box
-    :param resolution_m: Grid spacing of the innermost domain in meters: 10000, 3333.3 or 1111.1 (nearest is used)
+    :param resolution_m: Grid spacing of the innermost domain in meters, one of the data source's resolutions
+                         (the nearest is used)
+    :param data_source: Name of the input data (key of DATA_SOURCES), which sets the resolutions available
     :return: The plan; check plan.valid and plan.problems before using plan.domains
     """
     plan = DomainPlan(ref_lat=(south + north) / 2, ref_lon=(west + east) / 2)
 
     # how many domains does this resolution need?
-    n_domains = 1 + min(range(len(RESOLUTIONS_M)), key=lambda i: abs(RESOLUTIONS_M[i] - resolution_m))
-    inner_dx = RESOLUTIONS_M[n_domains - 1]
+    resolutions = DATA_SOURCES[data_source].resolutions_m
+    n_domains = 1 + min(range(len(resolutions)), key=lambda i: abs(resolutions[i] - resolution_m))
+    inner_dx = resolutions[n_domains - 1]
 
     # innermost domain: the user's box
     width_km, height_km = _extent_km(south, north, west, east)

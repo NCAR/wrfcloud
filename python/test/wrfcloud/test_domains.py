@@ -111,3 +111,20 @@ def test_empty_box_is_a_problem_not_an_exception():
     plan = build_domains(south=30.0, north=30.0, west=-100.0, east=-99.0, resolution_m=1111.1)
     assert not plan.valid
     assert plan.domains == []
+
+
+def test_resolutions_belong_to_the_data_source():
+    assert domains.DATA_SOURCES['GFS'].resolutions_m == pytest.approx((10000, 10000 / 3, 10000 / 9))
+
+
+def test_another_data_source_gets_its_own_resolutions(monkeypatch):
+    # a finer source: 3 km outermost, two choices (3 km, 1 km)
+    monkeypatch.setitem(domains.DATA_SOURCES, 'FINE', domains.DataSource('FINE', 3000.0, 2))
+    plan = build_domains(resolution_m=1000, data_source='FINE', **KANSAS)
+    assert [d.dx for d in plan.domains] == pytest.approx([3000, 1000])
+    assert build_domains(resolution_m=3000, data_source='FINE', **KANSAS).domains[0].dx == pytest.approx(3000)
+
+
+def test_unknown_data_source_is_an_error():
+    with pytest.raises(KeyError):
+        build_domains(resolution_m=1000, data_source='NOPE', **KANSAS)
