@@ -138,18 +138,25 @@ def make_wrf_namelist_text(plan: DomainPlan, physics_suite: str) -> str:
             'feedback': 1,
             'smooth_option': 0,
         },
+        # WRF applies a single value to the first domain only, and then complains that the physics options are not equal
+        # for all domains, so every per-domain option has one entry for each domain
         'physics': {
-            **physics,
+            'mp_physics': [physics.pop('mp_physics')] * count,
             'cu_physics': [cumulus if domain.dx >= CUMULUS_OFF_BELOW_M else 0 for domain in domains],
-            'radt': 15, 'bldt': 0, 'cudt': 0, 'icloud': 1, 'num_land_cat': 21,
+            **{name: [value] * count for name, value in physics.items()},
+            'radt': [15] * count, 'bldt': [0] * count, 'cudt': [0] * count,
+            'icloud': 1, 'num_land_cat': 21,
             'sf_urban_physics': [0] * count,
             'fractional_seaice': 1,
         },
         'fdda': {},
         'dynamics': {
-            'hybrid_opt': 2, 'w_damping': 0, 'diff_opt': 2, 'km_opt': 4, 'diff_6th_opt': 0, 'diff_6th_factor': 0.12,
-            'base_temp': 290.0, 'damp_opt': 3, 'zdamp': 5000.0, 'dampcoef': 0.2, 'khdif': 0, 'kvdif': 0,
-            'non_hydrostatic': True, 'moist_adv_opt': 1, 'scalar_adv_opt': 1, 'gwd_opt': 1,
+            'hybrid_opt': 2, 'w_damping': 0, 'diff_opt': [2] * count, 'km_opt': [4] * count,
+            'diff_6th_opt': [0] * count, 'diff_6th_factor': [0.12] * count,
+            'base_temp': 290.0, 'damp_opt': 3, 'zdamp': [5000.0] * count, 'dampcoef': [0.2] * count,
+            'khdif': [0] * count, 'kvdif': [0] * count,
+            'non_hydrostatic': [True] * count, 'moist_adv_opt': [1] * count, 'scalar_adv_opt': [1] * count,
+            'gwd_opt': 1,
         },
         'bdy_control': {'spec_bdy_width': 5, 'specified': True},
         'diags': {
