@@ -46,6 +46,7 @@ import {EditModelConfigurationComponent} from './edit-model-configuration/edit-m
 import {JobDetailsComponent} from './job-details/job-details';
 import {ContextHelpComponent} from './context-help/context-help';
 import {MatTabsModule} from "@angular/material/tabs";
+import {MatStepperModule} from "@angular/material/stepper";
 import {MapAreaSelectorComponent} from './map-area-selector/map-area-selector';
 import {LogViewerComponent} from './log-viewer/log-viewer';
 
@@ -91,6 +92,7 @@ import {LogViewerComponent} from './log-viewer/log-viewer';
         MatSelectModule,
         MatProgressBarModule,
         MatSliderModule,
+        MatStepperModule,
         MatCheckboxModule,
         MatBadgeModule,
         MatDatepickerModule,

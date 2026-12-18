@@ -1,12 +1,29 @@
+from dataclasses import asdict
+from typing import Tuple, Union
+
 import yaml
 
 from wrfcloud.api.actions import Action
+from wrfcloud.config.domains import DomainPlan
 from wrfcloud.config import WrfConfig
 from wrfcloud.config import add_config_to_system
 from wrfcloud.config import get_config_from_system
 from wrfcloud.config import get_all_configs_in_system
 from wrfcloud.config import delete_config_from_system
 from wrfcloud.config import update_config_in_system
+
+
+def build_basic_configuration(action: Action, config: WrfConfig) -> Tuple[bool, Union[DomainPlan, None]]:
+    """
+    In basic mode, build the namelists from the user's choices.  Problems with the choices are added to the action's
+    errors so they reach the user.
+    :param action: The action running the request
+    :param config: The configuration, which gets its namelists set when it is in basic mode
+    :return: True if the configuration can be used, and the domain plan (basic mode only)
+    """
+    plan, messages = config.build_basic()
+    action.errors.extend(messages)
+    return len(messages) == 0, plan
 
 
 class AddModelConfiguration(Action):
@@ -33,6 +50,11 @@ class AddModelConfiguration(Action):
         try:
             # build a WrfConfig object
             config: WrfConfig = WrfConfig(self.request['model_config'])
+
+            # in basic mode, the namelists are built here from the user's choices
+            ok, _ = build_basic_configuration(self, config)
+            if not ok:
+                return False
 
             # validate the configuration data
             if not config.validate():
@@ -170,6 +192,11 @@ class UpdateModelConfiguration(Action):
             # build a WrfConfig object
             config: WrfConfig = WrfConfig(self.request['model_config'])
 
+            # in basic mode, the namelists are built here from the user's choices
+            ok, _ = build_basic_configuration(self, config)
+            if not ok:
+                return False
+
             # validate the configuration data
             if not config.validate():
                 self.errors.append('Configuration is invalid.')
@@ -190,5 +217,46 @@ class UpdateModelConfiguration(Action):
             return ok
         except Exception as e:
             self.log.error('Failed to update a model configuration in the system', e)
+            self.errors.append('General error')
+            return False
+
+
+class PreviewModelConfiguration(Action):
+    """
+    Build a basic-mode configuration without saving it.  The response has the nested domains (so the map can draw the
+    outer ones when there is a problem), the problems found, and the namelists the user can download.
+    """
+    def validate_request(self) -> bool:
+        """
+        Validate the request object
+        :return: True if the request is valid, otherwise False
+        """
+        required = ['model_config']
+        optional = []
+        return self.check_request_fields(required, optional)
+
+    def perform_action(self) -> bool:
+        """
+        Put the domains, problems and namelists in the response
+        :return: True if the request could be previewed (problems with the user's choices are reported in the
+                 response, not as errors)
+        """
+        try:
+            config: WrfConfig = WrfConfig(self.request['model_config'])
+            if config.mode != WrfConfig.MODE_BASIC:
+                self.errors.append('Only basic configurations can be previewed.')
+                return False
+
+            plan, messages = config.build_basic()
+            self.response['problems'] = [asdict(problem) for problem in plan.problems] if plan is not None \
+                else [{'message': message, 'domain_id': None} for message in messages]
+            self.response['domains'] = [asdict(domain) for domain in plan.domains] if plan is not None else []
+            if not messages:
+                self.response['wps_namelist'] = config.wps_namelist
+                self.response['wrf_namelist'] = config.wrf_namelist
+                self.response['cores'] = config.cores
+            return True
+        except Exception as e:
+            self.log.error('Failed to preview a model configuration', e)
             self.errors.append('General error')
             return False

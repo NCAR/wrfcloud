@@ -47,13 +47,17 @@ class GeoGrid(Process):
         # update namelist.wps file with correct geog data path
         self._update_and_write_namelist()
 
-        # if any geo_em files already exist, skip running geogrid
-        if self._any_geo_em_files_exist_local():
+        # one geo_em file is written for each domain
+        self.expected_output = [os.path.join(self.config_dir, f'geo_em.d{domain:02}.nc')
+                                for domain in range(1, self.num_domains + 1)]
+
+        # if the geo_em files for all domains already exist, skip running geogrid
+        if self._all_geo_em_files_exist_local():
             self.log.info('geo_em files already exist locally. Skip running geogrid')
             return True
 
         # if geo_em files exist on S3, download them and skip running geogrid
-        if self._any_geo_em_files_exist_s3():
+        if self._all_geo_em_files_exist_s3():
             self.log.info('geo_em files already exist on S3. Skip running geogrid')
             return True
 
@@ -92,26 +96,25 @@ class GeoGrid(Process):
             return
         super()._parse_error_logs()
 
-    def _any_geo_em_files_exist_local(self):
+    def _all_geo_em_files_exist_local(self):
         """
-        Check if geo_em.dXX.nc files already exist in static data dir.
-        Assumes if one file is found, then all of them are available.
-        :returns: True if files are found locally, False if not
+        Check if the geo_em.dXX.nc files for all domains already exist in static data dir.
+        :returns: True if the files for all domains are found locally, False if not
         """
         self.log.debug(f'Checking for geo_em files in {self.config_dir}')
         for domain in range(1, self.num_domains + 1):
             check_path: str = os.path.join(self.config_dir, f'geo_em.d{domain:02}.nc')
             self.log.debug(f'Checking if file exists: {check_path}')
-            if os.path.exists(check_path):
-                return True
+            if not os.path.exists(check_path):
+                return False
 
-        return False
+        return self.num_domains > 0
 
-    def _any_geo_em_files_exist_s3(self):
+    def _all_geo_em_files_exist_s3(self):
         """
-        Check if geo_em.dXX.nc files already exist in S3 bucket and downloads
-        them if they are found.
-        :returns: True if files were downloaded from S3, False if not
+        Check if the geo_em.dXX.nc files for all domains already exist in S3 bucket and
+        downloads them if they are found.
+        :returns: True if the files for all domains were downloaded from S3, False if not
         """
         prefix: str = f'configurations/{self.run_name}'
         self.log.info(f'Checking for geo_em files in s3://{self.bucket_name}/{prefix}')
