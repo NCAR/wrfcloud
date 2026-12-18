@@ -1,0 +1,123 @@
+"""
+Test that the runtime handles nested domains: geo_em for every domain, post-processing on the innermost domain only
+(issue #133)
+"""
+
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from wrfcloud.config import WrfConfig
+from wrfcloud.config.domains import build_domains
+from wrfcloud.config.namelists import make_wps_namelist_text, make_wrf_namelist_text
+from wrfcloud.runtime.geogrid import GeoGrid
+from wrfcloud.runtime.postproc import Derive, UPP
+from wrfcloud.runtime.tools.domains import get_domain_count, get_innermost_domain
+
+KANSAS = dict(south=37.0, north=40.0, west=-102.05, east=-94.6)
+
+
+def _job(tmp_path, domains: int):
+    """
+    A job whose static directory holds the namelists for the given number of domains
+    """
+    resolution = {1: 10000, 2: 3333.3, 3: 1111.1}[domains]
+    plan = build_domains(resolution_m=resolution, **KANSAS)
+    static = tmp_path / 'static'
+    static.mkdir()
+    (static / 'namelist.input').write_text(make_wrf_namelist_text(plan, 'tropical'))
+    (static / 'namelist.wps').write_text(make_wps_namelist_text(plan, 'tropical'))
+    return SimpleNamespace(static_dir=str(static), wrf_dir=str(tmp_path / 'wrf'), derive_dir=str(tmp_path / 'derive'),
+                           upp_dir=str(tmp_path / 'upp'), exists='skip')
+
+
+@pytest.mark.parametrize('domains', [1, 2, 3])
+def test_innermost_domain(tmp_path, domains):
+    job = _job(tmp_path, domains)
+    assert get_innermost_domain(job) == domains
+    assert get_domain_count(os.path.join(job.static_dir, 'namelist.input')) == domains
+
+
+def test_missing_namelist_means_one_domain(tmp_path):
+    assert get_domain_count(str(tmp_path / 'nope')) == 1
+
+
+def test_derive_only_the_innermost_domain(tmp_path):
+    job = _job(tmp_path, 3)
+    os.makedirs(job.wrf_dir)
+    for domain in (1, 2, 3):
+        for hour in (0, 1):
+            (tmp_path / 'wrf' / f'wrfout_d{domain:02d}_2026-01-01_0{hour}:00:00').write_text('')
+    job.exists = 'remove'
+    derived = []
+    with patch('wrfcloud.runtime.postproc.derive_fields',
+               side_effect=lambda in_file, out_dir: derived.append(os.path.basename(in_file)) or in_file):
+        assert Derive(job).run()
+    assert sorted(derived) == ['wrfout_d03_2026-01-01_00:00:00', 'wrfout_d03_2026-01-01_01:00:00']
+
+
+def test_upp_reads_the_innermost_domain(tmp_path):
+    from datetime import datetime
+    job = _job(tmp_path, 2)
+    job.exists = 'remove'
+    job.job_id = 'WTEST'
+    job.start_dt = datetime(2026, 1, 1, 0)
+    job.end_dt = datetime(2026, 1, 1, 0)
+    job.output_freq_sec = 3600
+    upp = UPP(job)
+    with patch.object(UPP, '_get_files', return_value=True), patch.object(UPP, '_run_upp', return_value=False):
+        upp.run()                       # stops after writing itag for the first hour
+    itag = (tmp_path / 'upp' / 'fhr_000' / 'itag').read_text().splitlines()[0]
+    assert itag == f'{job.wrf_dir}/wrfout_d02_2026-01-01_00:00:00'
+
+
+def _geogrid(tmp_path, domains: int) -> GeoGrid:
+    job = _job(tmp_path, domains)
+    job.geogrid_dir = str(tmp_path / 'geogrid')
+    job.configuration_name = 'kansas'
+    job.wps_code_dir = str(tmp_path / 'wps')
+    with patch.dict(os.environ, {'WRFCLOUD_BUCKET': 'bucket'}):
+        geogrid = GeoGrid(job)
+    geogrid.num_domains = domains
+    return geogrid
+
+
+def test_geogrid_is_skipped_only_when_every_domain_has_a_geo_em_file(tmp_path):
+    geogrid = _geogrid(tmp_path, 3)
+    static = tmp_path / 'static'
+    assert not geogrid._all_geo_em_files_exist_local()
+    (static / 'geo_em.d01.nc').write_text('')
+    assert not geogrid._all_geo_em_files_exist_local()           # d02 and d03 are missing: run geogrid again
+    (static / 'geo_em.d02.nc').write_text('')
+    (static / 'geo_em.d03.nc').write_text('')
+    assert geogrid._all_geo_em_files_exist_local()
+
+
+def test_config_geo_em_keys_and_domain_count():
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    config = WrfConfig({'name': 'kansas', 'wps_namelist': make_wps_namelist_text(plan, 'tropical')})
+    assert config.domain_count == 3
+    assert config.s3_key_geo_em == 'configurations/kansas/geo_em.d01.nc'
+    assert config.s3_key_geo_em_domain(3) == 'configurations/kansas/geo_em.d03.nc'
+    assert WrfConfig({'name': 'x', 'wps_namelist': '&share\n max_dom = 1\n/\n'}).domain_count == 1
+
+
+def test_run_downloads_geo_em_for_every_domain(tmp_path):
+    from unittest.mock import MagicMock
+    from wrfcloud.runtime import run
+
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    config = WrfConfig({'name': 'kansas', 'wps_namelist': make_wps_namelist_text(plan, 'tropical'),
+                        'wrf_namelist': make_wrf_namelist_text(plan, 'tropical')})
+    job = SimpleNamespace(static_dir=str(tmp_path / 'static'), configuration_name='kansas')
+    s3 = MagicMock()
+    # the file for domain 2 is not on S3 yet
+    s3.download_file.side_effect = lambda bucket, key, file: (_ for _ in ()).throw(Exception()) if 'd02' in key else None
+    with patch.object(run, 'get_config_from_system', return_value=config), \
+            patch.object(run, 'get_aws_session') as session, patch.dict(os.environ, {'WRFCLOUD_BUCKET': 'bucket'}):
+        session.return_value.client.return_value = s3
+        run._load_model_configuration(job)
+    keys = [call.args[1] for call in s3.download_file.call_args_list]
+    assert keys == [f'configurations/kansas/geo_em.d0{n}.nc' for n in (1, 2, 3)]

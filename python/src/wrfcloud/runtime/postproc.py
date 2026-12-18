@@ -14,6 +14,7 @@ from wrfcloud.jobs.job import WrfLayer
 from wrfcloud.runtime import Process
 from wrfcloud.log import Logger
 from wrfcloud.runtime.tools import check_wd_exist
+from wrfcloud.runtime.tools.domains import get_innermost_domain
 from wrfcloud.runtime.tools.geojson import automate_geojson_products
 from wrfcloud.runtime.tools.vector_json import automate_vector_products
 from wrfcloud.runtime.tools.derivations import derive_fields
@@ -101,6 +102,10 @@ class UPP(Process):
         os.makedirs(self.job.upp_dir, exist_ok=True)
         os.chdir(self.job.upp_dir)
 
+        # post-process the innermost domain only
+        domain = get_innermost_domain(self.job)
+        self.log.info(f'Running UPP for domain d{domain:02d}')
+
         start_date = self.job.start_dt
         end_date = self.job.end_dt
         increment = timedelta(seconds=self.job.output_freq_sec)
@@ -121,7 +126,7 @@ class UPP(Process):
             self.log.debug('Creating itag file')
             wrf_date = this_date.strftime("%Y-%m-%d_%H:%M:%S")
             with open('itag', "w") as file_handle:
-                file_handle.write(f'{self.job.wrf_dir}/wrfout_d01_{wrf_date}\n')
+                file_handle.write(f'{self.job.wrf_dir}/wrfout_d{domain:02d}_{wrf_date}\n')
                 file_handle.write("netcdf\n")
                 file_handle.write("grib2\n")
                 file_handle.write(this_date.strftime("%Y-%m-%d_%H:%M:%S"))
@@ -178,8 +183,10 @@ class Derive(Process):
         # create derive directory
         os.makedirs(self.job.derive_dir, exist_ok=True)
 
-        # get wrf files
-        wrf_files = glob(os.path.join(self.job.wrf_dir, 'wrfout*'))
+        # get wrf files for the innermost domain only
+        domain = get_innermost_domain(self.job)
+        self.log.info(f'Deriving fields for domain d{domain:02d}')
+        wrf_files = glob(os.path.join(self.job.wrf_dir, f'wrfout_d{domain:02d}_*'))
 
         # derive fields
         for wrf_file in wrf_files:

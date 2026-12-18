@@ -169,14 +169,14 @@ def _load_model_configuration(job: WrfJob) -> WrfConfig:
     with open(f'{job.static_dir}/namelist.wps', 'w') as wps_namelist:
         wps_namelist.write(config.wps_namelist)
         wrf_namelist.close()
-    try:
-        s3 = get_aws_session().client('s3')
-        bucket = os.environ['WRFCLOUD_BUCKET']
-        key = config.s3_key_geo_em
-        file = f'{job.static_dir}/geo_em.d01.nc'
-        s3.download_file(bucket, key, file)
-    except Exception:
-        Logger().info('geo_em file not found -- must run geogrid process')
+    # download the geo_em file for every domain.  If any is missing, geogrid has to run again for the configuration.
+    s3 = get_aws_session().client('s3')
+    bucket = os.environ['WRFCLOUD_BUCKET']
+    for domain in range(1, config.domain_count + 1):
+        try:
+            s3.download_file(bucket, config.s3_key_geo_em_domain(domain), f'{job.static_dir}/geo_em.d{domain:02d}.nc')
+        except Exception:
+            Logger().info(f'geo_em file for domain {domain} not found -- must run geogrid process')
 
     return config
 

@@ -133,6 +133,27 @@ class WrfConfig:
         """
         return f'configurations/{self.name}/geo_em.d01.nc'
 
+    def s3_key_geo_em_domain(self, domain: int) -> str:
+        """
+        Get the S3 key for the geo grid file of one domain
+        :param domain: Domain number, 1 is the outermost domain
+        :return: S3 key
+        """
+        return f'configurations/{self.name}/geo_em.d{domain:02d}.nc'
+
+    @property
+    def domain_count(self) -> int:
+        """
+        Get the number of domains, from max_dom in the WPS namelist
+        :return: Number of domains (1 if it cannot be read)
+        """
+        try:
+            max_dom = f90nml.reads(self.wps_namelist).get('share', {}).get('max_dom', 1)
+            return int(max_dom[0] if isinstance(max_dom, list) else max_dom)
+        except Exception as e:
+            self.log.error('Failed to read max_dom from namelist.wps', e)
+            return 1
+
     @property
     def cores(self) -> int:
         """
