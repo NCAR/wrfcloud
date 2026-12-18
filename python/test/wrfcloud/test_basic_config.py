@@ -115,3 +115,15 @@ def test_preview_reports_problems_with_the_outer_domain_to_draw():
 def test_preview_rejects_advanced_mode():
     action = PreviewModelConfiguration('ref', request={'model_config': {'name': 'x', 'mode': 'advanced'}})
     assert not action.run()
+
+
+def test_dynamodb_update_expressions_use_placeholders_for_attribute_names():
+    # "mode" is a DynamoDB reserved word: using it directly in an update expression is rejected by DynamoDB
+    from wrfcloud.dynamodb import DynamoDao
+    dao = DynamoDao('table', ['name'])
+    data = {'name': 'kansas', 'mode': 'basic', 'description': 'x', 'cores': None}
+    assert dao._make_update_expression(data) == 'SET #mode = :mode, #description = :description'
+    assert dao._make_remove_expression(data) == 'REMOVE #cores'
+    assert dao._make_expression_attribute_names(data, remove=False) == {'#mode': 'mode', '#description': 'description'}
+    assert dao._make_expression_attribute_names(data, remove=True) == {'#cores': 'cores'}
+    assert set(dao._make_expression_attribute_values(data)) == {':mode', ':description'}

@@ -117,6 +117,7 @@ class DynamoDao:
                 TableName=self.table,
                 Key=self._make_dynamo_key(data),
                 UpdateExpression=update_expression,
+                ExpressionAttributeNames=self._make_expression_attribute_names(data, remove=False),
                 ExpressionAttributeValues=self._make_expression_attribute_values(data)
             )
             ok = ok and self._response_ok(res)
@@ -125,7 +126,8 @@ class DynamoDao:
             res = client.update_item(
                 TableName=self.table,
                 Key=self._make_dynamo_key(data),
-                UpdateExpression=remove_expression
+                UpdateExpression=remove_expression,
+                ExpressionAttributeNames=self._make_expression_attribute_names(data, remove=True)
             )
             ok = ok and self._response_ok(res)
 
@@ -218,7 +220,8 @@ class DynamoDao:
         for key in data:
             if key not in self.key_fields:
                 if data[key] is not None:
-                    update_expression += key + ' = :' + key + ', '
+                    # attribute names go through placeholders because some are DynamoDB reserved words, e.g. "mode"
+                    update_expression += '#' + key + ' = :' + key + ', '
 
         if update_expression == 'SET ':
             return None
@@ -240,8 +243,21 @@ class DynamoDao:
         if not remove_fields:
             return None
 
-        update_expression = 'REMOVE ' + ','.join(remove_fields)
+        update_expression = 'REMOVE ' + ','.join('#' + field for field in remove_fields)
         return update_expression
+
+    def _make_expression_attribute_names(self, data: dict, remove: bool) -> dict:
+        """
+        Make the placeholders for the attribute names used in an update or remove expression, so that names that are
+        DynamoDB reserved words (mode, name, status, ...) can be used
+        :param data: Data to update
+        :param remove: True for the names in the remove expression (value is None), False for the update expression
+        :return: Map of placeholder to attribute name
+        """
+        return {
+            '#' + key: key for key in data
+            if key not in self.key_fields and (data[key] is None) == remove
+        }
 
     def _make_expression_attribute_values(self, data: dict) -> dict:
         """
