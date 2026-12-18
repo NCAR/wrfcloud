@@ -21,22 +21,85 @@
             </mat-form-field>
         </div>
         <div class="edit-model-edit-mode-tabs-container">
-            <mat-tab-group class="edit-model-edit-mode-tabs">
+            <mat-tab-group class="edit-model-edit-mode-tabs" [(selectedIndex)]="tabIndex">
                 <mat-tab label="Basic">
-                    <app-map-area-selector [namelist]="wpsNamelist" (gridChange)="updateGrid($event)">
-                    </app-map-area-selector>
-                    <div class="edit-model-config-field-container edit-model-config-shaded">
-                        <mat-form-field appearance="outline">
-                            <mat-label>Physics Suite</mat-label>
-                            <mat-select [(ngModel)]="physicsSuite" (valueChange)="updatePhysicsSuite($event)">
-                                @for (preset of PhysicsSuite.PRESETS; track preset) {
-                                    <mat-option [value]="preset">
-                                        {{preset}}
-                                    </mat-option>
-                                }
-                            </mat-select>
-                        </mat-form-field>
-                    </div>
+                    <mat-stepper linear="false" class="edit-model-stepper">
+                        <!-- step 1: everything that is chosen from a list -->
+                        <mat-step label="Settings">
+                            <div class="edit-model-config-field-container">
+                                <mat-form-field appearance="outline">
+                                    <mat-label>Model Input Data</mat-label>
+                                    <mat-select [(ngModel)]="inputModel" (selectionChange)="inputModelChanged()">
+                                        @for (source of dataSources; track source.name) {
+                                            <mat-option [value]="source.name">
+                                                {{source.label}}
+                                                <span class="edit-model-option-description">{{source.description}}</span>
+                                            </mat-option>
+                                        }
+                                    </mat-select>
+                                </mat-form-field>
+                                <mat-form-field appearance="outline">
+                                    <mat-label>Grid Resolution</mat-label>
+                                    <mat-select [(ngModel)]="resolution" (selectionChange)="settingsChanged()">
+                                        @for (option of dataSource.resolutions; track option.meters) {
+                                            <mat-option [value]="option.meters">{{option.label}}</mat-option>
+                                        }
+                                    </mat-select>
+                                    <mat-hint>Outer domains are added automatically</mat-hint>
+                                </mat-form-field>
+                                <mat-form-field appearance="outline">
+                                    <mat-label>Projection</mat-label>
+                                    <mat-select [(ngModel)]="projection" (selectionChange)="settingsChanged()">
+                                        @for (option of projections; track option.value) {
+                                            <mat-option [value]="option.value">
+                                                {{option.label}}
+                                                <span class="edit-model-option-description">{{option.description}}</span>
+                                            </mat-option>
+                                        }
+                                    </mat-select>
+                                </mat-form-field>
+                                <mat-form-field appearance="outline">
+                                    <mat-label>Physics Suite</mat-label>
+                                    <mat-select [(ngModel)]="physicsSuite" (selectionChange)="settingsChanged()">
+                                        @for (option of physicsSuites; track option.value) {
+                                            <mat-option [value]="option.value">
+                                                {{option.label}}
+                                                <span class="edit-model-option-description">{{option.description}}</span>
+                                            </mat-option>
+                                        }
+                                    </mat-select>
+                                </mat-form-field>
+                            </div>
+                            <div class="edit-model-step-buttons">
+                                <button mat-flat-button class="edit-model-config-button" matStepperNext>Next: Draw Domain</button>
+                            </div>
+                        </mat-step>
+
+                        <!-- step 2: draw the box on the map -->
+                        <mat-step label="Domain">
+                            <app-map-area-selector
+                                    [box]="box"
+                                    [invalid]="problems.length > 0"
+                                    [outerDomains]="outerDomains"
+                                    (boxChange)="boxChanged($event)">
+                            </app-map-area-selector>
+                            @for (problem of problems; track problem) {
+                                <div class="edit-model-problem">{{problem}}</div>
+                            }
+                            @if (box !== undefined && problems.length === 0 && !previewing) {
+                                <div class="edit-model-ok">
+                                    The domain can be run at {{dataSource.name}} {{resolution / 1000 | number:'1.1-1'}} km.
+                                    @if (previewCores) { Estimated cores: {{previewCores}}. }
+                                </div>
+                            }
+                            <div class="edit-model-step-buttons">
+                                <button mat-stroked-button matStepperPrevious>Back</button>
+                                <button mat-stroked-button [disabled]="!wrfNamelist || !wpsNamelist" (click)="downloadNamelists()">
+                                    Download Namelists
+                                </button>
+                            </div>
+                        </mat-step>
+                    </mat-stepper>
                 </mat-tab>
                 <mat-tab label="Advanced">
                     <div class="edit-model-config-field-container">
@@ -48,8 +111,7 @@
                                     class="monospaced-text"
                                     [rows]="modelConfig.wps_namelist?6:1"
                                     [(ngModel)]="modelConfig.wps_namelist"
-                                    [disabled]="!this.app.userHasRole('maintainer')"
-                                    (focusout)="this.wpsNamelist = parseNamelist(this.modelConfig.wps_namelist)">
+                                    [disabled]="!this.app.userHasRole('maintainer')">
             </textarea>
                             <button mat-stroked-button [disabled]="!this.app.userHasRole('maintainer')" (click)="loadNamelistFile('wps')">Load File</button>
                         </mat-form-field>
@@ -63,8 +125,7 @@
                                     class='monospaced-text'
                                     [rows]="modelConfig.wrf_namelist?6:1"
                                     [(ngModel)]="modelConfig.wrf_namelist"
-                                    [disabled]="!this.app.userHasRole('maintainer')"
-                                    (focusout)="this.wrfNamelist = parseNamelist(this.modelConfig.wrf_namelist)">
+                                    [disabled]="!this.app.userHasRole('maintainer')">
             </textarea>
                             <button mat-stroked-button [disabled]="!this.app.userHasRole('maintainer')" (click)="loadNamelistFile('wrf')">Load File</button>
                         </mat-form-field>
@@ -99,7 +160,7 @@
                 Cancel
             </button>
             @if (this.app.userHasRole('maintainer')) {
-                <button mat-flat-button class="edit-model-config-button" [disabled]="busy" (click)="updateModelConfiguration()">
+                <button mat-flat-button class="edit-model-config-button" [disabled]="!canSave" (click)="updateModelConfiguration()">
                     Update
                 </button>
             }
@@ -121,6 +182,10 @@
         </div>
     }
 
+    @if (saveHint) {
+        <div class="edit-model-save-hint">{{saveHint}}</div>
+    }
+
     @if (create) {
         <div class="edit-model-config-button-panel" mat-dialog-actions>
             <button mat-stroked-button [disabled]="busy" [mat-dialog-close]="">
@@ -130,7 +195,7 @@
                 <button
                         mat-flat-button
                         class="edit-model-config-button"
-                        [disabled]="busy || showNameHint"
+                        [disabled]="!canSave"
                         (click)="createModelConfiguration()">
                     Save
                 </button>

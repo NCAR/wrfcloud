@@ -2,51 +2,38 @@
   <!-- the map -->
   <div id="area-map" class="map-area-map"></div>
 
-  <!-- other inputs -->
+  <!-- boundaries -->
   <div class="map-area-input">
-
-    <!-- projection selector -->
-    <mat-form-field appearance="outline" class="map-area-input" style="margin-top:12px;">
-      <mat-label>Projection</mat-label>
-      <mat-select [(ngModel)]="projection" (ngModelChange)="update()">
-        @for (proj of projections | keyvalue; track proj) {
-          <mat-option
-            [value]="proj.value"
-            (onSelectionChange)="doProjectionChanged($event)">
-            {{proj.key}}
-          </mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
+    <div class="map-area-help">
+      Hold Ctrl (Cmd on a Mac) and drag on the map to draw the domain, or type the boundaries.
+    </div>
 
     <!-- north point -->
-    <mat-form-field appearance="outline" (focusout)="update()">
+    <mat-form-field appearance="outline" (focusout)="valuesChanged()">
       <mat-label>North</mat-label>
       <input matInput type="number" [(ngModel)]="north">
     </mat-form-field>
 
     <!-- west point -->
-    <mat-form-field appearance="outline" (focusout)="update()">
+    <mat-form-field appearance="outline" (focusout)="valuesChanged()">
       <mat-label>West</mat-label>
       <input matInput type="number" [(ngModel)]="west">
     </mat-form-field>
 
     <!-- south point -->
-    <mat-form-field appearance="outline" (focusout)="update()">
+    <mat-form-field appearance="outline" (focusout)="valuesChanged()">
       <mat-label>South</mat-label>
       <input matInput type="number" [(ngModel)]="south">
     </mat-form-field>
 
     <!-- east point -->
-    <mat-form-field appearance="outline" (focusout)="update()">
+    <mat-form-field appearance="outline" (focusout)="valuesChanged()">
       <mat-label>East</mat-label>
       <input matInput type="number" [(ngModel)]="east">
     </mat-form-field>
 
-    <!-- resolution -->
-    <mat-form-field appearance="outline" (focusout)="update()">
-      <mat-label>Grid Resolution (meters)</mat-label>
-      <input matInput type="number" [(ngModel)]="gridResolution">
-    </mat-form-field>
+    @if (inputMessage) {
+      <div class="map-area-message">{{inputMessage}}</div>
+    }
   </div>
 </div>
