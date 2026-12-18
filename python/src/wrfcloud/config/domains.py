@@ -7,9 +7,10 @@ data.  For GFS (about 28 km):
 
     10 km -> 1 domain, 3.3 km -> 2 domains, 1.1 km -> 3 domains    (all 3:1 nests)
 
-Every domain shares the same center.  Each parent extends past its nest by a buffer on each side that is the larger of
-1/6 of the parent's width and MIN_BUFFER_CELLS parent grid cells.  The NCAR/MMM nesting tutorial gives 4 cells as the
-absolute minimum, and 1/3 of the parent on each side as good practice (too large for small boxes in practice).
+Every domain shares the same center.  Each parent extends past its nest by a buffer on each side that is 1/6 of the
+parent's width, but never fewer than MIN_BUFFER_CELLS or more than MAX_BUFFER_CELLS parent grid cells.  The NCAR/MMM
+nesting tutorial gives 4 cells as the absolute minimum, and 1/3 of the parent on each side as good practice (too large
+in practice: the outer domains of a big box would be enormous, so the buffer is capped).
 
 The numbers below are settings, not rules.  Change them here.
 """
@@ -49,6 +50,7 @@ DEFAULT_DATA_SOURCE: str = 'GFS'
 # nest placement
 BUFFER_FRACTION: float = 1 / 6      # of the parent's width, per side
 MIN_BUFFER_CELLS: int = 12          # parent grid cells, per side.  (NCAR minimum is 4; 10-15 is safer)
+MAX_BUFFER_CELLS: int = 30          # parent grid cells, per side.  1/6 of a very large domain would be too much
 
 # limits on the box the user draws, in grid points (e_we / e_sn)
 MIN_POINTS: int = 100
@@ -170,7 +172,7 @@ def _buffer_cells(child_cells: int) -> int:
     """
     parent_cells_of_child = child_cells / PARENT_GRID_RATIO
     by_fraction = math.ceil(parent_cells_of_child * BUFFER_FRACTION / (1 - 2 * BUFFER_FRACTION))
-    return max(by_fraction, MIN_BUFFER_CELLS)
+    return min(max(by_fraction, MIN_BUFFER_CELLS), MAX_BUFFER_CELLS)
 
 
 def _parent_size(child_points: int, need_valid_size: bool) -> Tuple[int, int]:
@@ -184,9 +186,10 @@ def _parent_size(child_points: int, need_valid_size: bool) -> Tuple[int, int]:
     covered = child_cells // PARENT_GRID_RATIO
     buffer = _buffer_cells(child_cells)
     if need_valid_size:
-        # grow the (symmetric) buffer until the parent is a valid nest size; takes at most ratio steps
-        while (covered + 2 * buffer) % PARENT_GRID_RATIO != 0:
-            buffer += 1
+        # move the (symmetric) buffer by a cell or two until the parent is a valid nest size, staying between the
+        # minimum and the maximum.  Any run of ratio consecutive values has one, so there is always an answer.
+        candidates = sorted(range(MIN_BUFFER_CELLS, MAX_BUFFER_CELLS + 1), key=lambda b: (abs(b - buffer), b < buffer))
+        buffer = next(b for b in candidates if (covered + 2 * b) % PARENT_GRID_RATIO == 0)
     return covered + 2 * buffer + 1, buffer
 
 

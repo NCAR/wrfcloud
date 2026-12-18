@@ -28,7 +28,7 @@ def _check_nesting(plan) -> None:
             buffer_low = start - 1
             buffer_high = (parent_points - 1) - buffer_low - covered
             assert buffer_low == buffer_high                    # centered
-            assert buffer_low >= domains.MIN_BUFFER_CELLS
+            assert domains.MIN_BUFFER_CELLS <= buffer_low <= domains.MAX_BUFFER_CELLS
 
 
 @pytest.mark.parametrize('resolution,count', [(10000, 1), (3333.3, 2), (1111.1, 3), (3300, 2), (1100, 3)])
@@ -47,10 +47,10 @@ def test_kansas_at_1_1_km():
     # the user's box, about 648 x 333 km at 1.11 km
     assert d03.e_we == pytest.approx(583, abs=3)
     assert d03.e_sn == pytest.approx(301, abs=3)
-    # each parent is about 1.5x its nest in km (1/6 buffer on each side)
+    # each parent is at most about 1.5x its nest in km (1/6 buffer on each side), less when the buffer hits its maximum
     width_km = lambda d: (d.e_we - 1) * d.dx / 1000
-    assert width_km(d02) / width_km(d03) == pytest.approx(1.5, abs=0.1)
-    assert width_km(d01) / width_km(d02) == pytest.approx(1.5, abs=0.1)
+    assert width_km(d02) / width_km(d03) < 1.6
+    assert width_km(d01) / width_km(d02) < 1.6
     _check_nesting(plan)
 
 
@@ -173,5 +173,30 @@ def test_equal_west_and_east_is_not_a_box():
 
 def test_domain_that_would_wrap_the_globe_is_a_problem(monkeypatch):
     monkeypatch.setattr(domains, 'MAX_POINTS', 100000)
-    plan = build_domains(resolution_m=1111.1, south=-5.0, north=5.0, west=-170.0, east=170.0)
+    # a box almost all the way around the globe: even with the capped buffer the outer domains reach all the way around
+    plan = build_domains(resolution_m=1111.1, south=-5.0, north=5.0, west=-179.9, east=179.9)
     assert any('all the way around the globe' in problem.message for problem in plan.problems)
+
+
+def test_buffer_is_capped_for_large_domains():
+    # Kansas is wide enough that 1/6 of the parent is more than the maximum: the east-west buffer is capped
+    plan = build_domains(resolution_m=1111.1, **KANSAS)
+    d02, d03 = plan.domains[1], plan.domains[2]
+    assert d03.i_parent_start - 1 == domains.MAX_BUFFER_CELLS or d03.i_parent_start - 1 == domains.MAX_BUFFER_CELLS - 1
+    # without the cap the 3.3 km domain would be about 1.5 x 583 / 3 ... much wider
+    capped = d02.e_we
+    uncapped = _uncapped_parent_points(d03.e_we)
+    assert capped < uncapped
+
+
+def _uncapped_parent_points(child_points: int) -> int:
+    return round((child_points - 1) / 3 * 1.5) + 1
+
+
+def test_buffer_cap_leaves_the_minimum_and_one_sixth_alone(monkeypatch):
+    small = build_domains(resolution_m=1111.1, **SMALL)
+    assert small.domains[2].i_parent_start - 1 == domains.MIN_BUFFER_CELLS
+    monkeypatch.setattr(domains, 'MAX_BUFFER_CELLS', 1000)
+    wide = build_domains(resolution_m=1111.1, **KANSAS)
+    # with no cap the 3.3 km domain is about 1.5x its nest again
+    assert wide.domains[1].e_we == pytest.approx(_uncapped_parent_points(wide.domains[2].e_we), abs=4)
