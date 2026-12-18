@@ -123,12 +123,28 @@ def _valid_points(points: int) -> int:
     return int(round((points - 1) / PARENT_GRID_RATIO)) * PARENT_GRID_RATIO + 1
 
 
+def _wrap_longitude(longitude: float) -> float:
+    """
+    Keep a longitude between -180 and 180
+    """
+    return (longitude + 180.0) % 360.0 - 180.0
+
+
+def _longitude_span(west: float, east: float) -> float:
+    """
+    Width of a box in degrees of longitude.  A box whose west edge is greater than its east edge crosses the
+    International Date Line (for example west=176, east=-178 is 6 degrees wide).  Returns 0 if the edges are equal.
+    """
+    span = east - west
+    return span + 360.0 if span < 0 else span
+
+
 def _extent_km(south: float, north: float, west: float, east: float) -> Tuple[float, float]:
     """
     Width and height of a lat/lon box in kilometers (same spherical approximation the map selector uses)
     """
     mid_lat = math.radians((south + north) / 2)
-    width = (east - west) * KM_PER_DEGREE * math.cos(mid_lat)
+    width = _longitude_span(west, east) * KM_PER_DEGREE * math.cos(mid_lat)
     height = (north - south) * KM_PER_DEGREE
     return width, height
 
@@ -187,7 +203,9 @@ def build_domains(south: float, north: float, west: float, east: float, resoluti
     :param data_source: Name of the input data (key of DATA_SOURCES), which sets the resolutions available
     :return: The plan; check plan.valid and plan.problems before using plan.domains
     """
-    plan = DomainPlan(ref_lat=(south + north) / 2, ref_lon=(west + east) / 2)
+    # the center is halfway across the box, which for a box crossing the date line is on the other side of 180
+    plan = DomainPlan(ref_lat=(south + north) / 2,
+                      ref_lon=_wrap_longitude(west + _longitude_span(west, east) / 2))
 
     # how many domains does this resolution need?
     resolutions = DATA_SOURCES[data_source].resolutions_m
@@ -228,13 +246,21 @@ def build_domains(south: float, north: float, west: float, east: float, resoluti
                                  inner_dx * PARENT_GRID_RATIO ** (n_domains - domain_id), parent_we, parent_sn, 1, 1))
         child_we, child_sn = parent_we, parent_sn
 
-    # lat/lon corners for the map
+    # lat/lon corners for the map.  A domain that crosses the date line has west > east.
+    wraps: List[Domain] = []
     for domain in domains:
         domain.south, domain.north, domain.west, domain.east = _corners(
             plan.ref_lat, plan.ref_lon, (domain.e_we - 1) * domain.dx / 1000, (domain.e_sn - 1) * domain.dx / 1000)
+        if domain.east - domain.west >= 360:
+            wraps.append(domain)
+        domain.west, domain.east = _wrap_longitude(domain.west), _wrap_longitude(domain.east)
     plan.domains = domains
 
     # the outer domains must fit on the globe, away from the poles
+    for domain in wraps:
+        plan.problems.append(DomainProblem(
+            f'The {domain.dx / 1000:.1f} km {"outer " if domain is not domains[-1] else ""}domain would reach all the '
+            f'way around the globe.', domain.domain_id))
     for domain in domains[:-1]:
         if domain.north > MAX_ABS_LATITUDE or domain.south < -MAX_ABS_LATITUDE:
             edge = domain.north if domain.north > MAX_ABS_LATITUDE else domain.south

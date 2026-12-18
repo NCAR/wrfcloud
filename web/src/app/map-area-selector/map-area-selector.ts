@@ -16,7 +16,8 @@ import {NestedDomain} from "../client-api";
 
 
 /**
- * The box the user draws: the innermost domain.  Longitudes are east of Greenwich (-180 to 180).
+ * The box the user draws: the innermost domain.  Longitudes are east of Greenwich (-180 to 180).  A box whose west
+ * edge is greater than its east edge crosses the International Date Line, e.g. west 176 and east -178 is 6 degrees wide.
  */
 export interface DomainBox
 {
@@ -201,8 +202,8 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
 
     if (this.north <= this.south)
       this.inputMessage = 'The north boundary must be north of the south boundary.';
-    else if (this.east <= this.west)
-      this.inputMessage = 'The east boundary must be east of the west boundary. Domains that cross the International Date Line are not supported yet.';
+    else if (this.east === this.west)
+      this.inputMessage = 'The east and west boundaries must be different.';
     else if (Math.abs(this.north) > 90 || Math.abs(this.south) > 90 || Math.abs(this.east) > 180 || Math.abs(this.west) > 180)
       this.inputMessage = 'Latitudes must be from -90 to 90 and longitudes from -180 to 180.';
     if (this.inputMessage !== '')
@@ -241,9 +242,20 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
    */
   private zoomTo(box: DomainBox): void
   {
-    const dx: number = (box.east - box.west) * 0.5;
+    const east: number = MapAreaSelectorComponent.eastOf(box);
+    const dx: number = (east - box.west) * 0.5;
     const dy: number = (box.north - box.south) * 0.5;
-    this.map?.getView().fit([box.west - dx, box.south - dy, box.east + dx, box.north + dy], {duration: 0});
+    this.map?.getView().fit([box.west - dx, box.south - dy, east + dx, box.north + dy], {duration: 0});
+  }
+
+
+  /**
+   * The east edge as a longitude greater than the west edge.  For a box that crosses the International Date Line the
+   * east edge is past 180 (the map repeats the world there), e.g. west 176 and east -178 gives 182.
+   */
+  private static eastOf(box: DomainBox): number
+  {
+    return box.east < box.west ? box.east + 360 : box.east;
   }
 
 
@@ -252,8 +264,9 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
    */
   private static polygon(box: DomainBox): Feature
   {
+    const east: number = MapAreaSelectorComponent.eastOf(box);
     return new Feature(new Polygon([[
-      [box.west, box.north], [box.east, box.north], [box.east, box.south], [box.west, box.south], [box.west, box.north]
+      [box.west, box.north], [east, box.north], [east, box.south], [box.west, box.south], [box.west, box.north]
     ]]));
   }
 

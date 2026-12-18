@@ -128,3 +128,50 @@ def test_another_data_source_gets_its_own_resolutions(monkeypatch):
 def test_unknown_data_source_is_an_error():
     with pytest.raises(KeyError):
         build_domains(resolution_m=1000, data_source='NOPE', **KANSAS)
+
+
+# Fiji, about 640 km x 555 km, across the International Date Line: west > east means the box crosses it
+FIJI = dict(south=-20.0, north=-15.0, west=176.0, east=-178.0)
+
+
+def test_box_across_the_date_line():
+    plan = build_domains(resolution_m=1111.1, **FIJI)
+    assert plan.valid, plan.problems
+    # the center is halfway across, on the 179 degrees east side
+    assert plan.ref_lon == pytest.approx(179.0)
+    assert plan.ref_lat == pytest.approx(-17.5)
+    # 6 degrees of longitude at 17.5 degrees south is about 636 km: the same size as the equivalent box on the
+    # other side of the world
+    same_size = build_domains(resolution_m=1111.1, south=-20.0, north=-15.0, west=-3.0, east=3.0)
+    assert plan.inner.e_we == same_size.inner.e_we
+    assert plan.inner.e_sn == same_size.inner.e_sn
+    _check_nesting(plan)
+
+
+def test_domains_across_the_date_line_have_west_greater_than_east():
+    plan = build_domains(resolution_m=1111.1, **FIJI)
+    for domain in plan.domains:
+        assert -180 <= domain.west <= 180 and -180 <= domain.east <= 180
+        assert domain.west > domain.east                      # crosses the line
+        assert domain.west < 179 < domain.east + 360          # and still contains the center
+    # each outer domain is wider than the one inside it
+    widths = [domain.east - domain.west + 360 for domain in plan.domains]
+    assert widths == sorted(widths, reverse=True)
+
+
+def test_box_on_one_side_of_the_date_line_is_unchanged():
+    plan = build_domains(resolution_m=1111.1, south=-20.0, north=-15.0, west=170.0, east=176.0)
+    assert plan.valid, plan.problems
+    assert plan.ref_lon == pytest.approx(173.0)
+    assert plan.domains[0].west < plan.domains[0].east
+
+
+def test_equal_west_and_east_is_not_a_box():
+    plan = build_domains(resolution_m=1111.1, south=-20.0, north=-15.0, west=100.0, east=100.0)
+    assert not plan.valid
+
+
+def test_domain_that_would_wrap_the_globe_is_a_problem(monkeypatch):
+    monkeypatch.setattr(domains, 'MAX_POINTS', 100000)
+    plan = build_domains(resolution_m=1111.1, south=-5.0, north=5.0, west=-170.0, east=170.0)
+    assert any('all the way around the globe' in problem.message for problem in plan.problems)
