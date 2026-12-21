@@ -1,4 +1,4 @@
-import {AfterViewInit, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges} from '@angular/core';
+import {AfterViewInit, Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges} from '@angular/core';
 import {Map, View} from 'ol';
 import {Layer} from 'ol/layer';
 import TileLayer from 'ol/layer/Tile';
@@ -38,7 +38,7 @@ export interface DomainBox
     styleUrls: ['./map-area-selector.sass'],
     standalone: false
 })
-export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
+export class MapAreaSelectorComponent implements AfterViewInit, OnChanges, OnDestroy
 {
   /** The current box, or undefined before the user has drawn one */
   @Input() box: DomainBox|undefined;
@@ -53,6 +53,13 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
   @Output() boxChange = new EventEmitter<DomainBox>();
 
   private map: Map | undefined;
+
+  /** Resizes the map when its container is shown or resized, and the number of times we waited for the container */
+  private resizeObserver: ResizeObserver|undefined;
+  private initTries: number = 0;
+
+  /** True once the map has been zoomed to the box (it cannot be zoomed while it has no size) */
+  private fitted: boolean = false;
 
 
   /** Values in the number inputs */
@@ -119,7 +126,12 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
     /* empty the map element */
     const element: HTMLElement|null = document.getElementById('area-map');
     if (element === null)
+    {
+      /* the tab or step holding the map is not on the page yet: try again shortly */
+      if (this.initTries++ < 20)
+        setTimeout(this.initMap.bind(this), 250);
       return;
+    }
     element.innerHTML = '';
 
     /* set up the map */
@@ -135,10 +147,35 @@ export class MapAreaSelectorComponent implements AfterViewInit, OnChanges
     dragBox.on('boxend', this.doBoxEnd.bind(this));
     this.map.addInteraction(dragBox);
 
+    /* the map is often created while its tab or step is hidden (zero size): resize it whenever it is shown or resized */
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = new ResizeObserver(() => {
+      this.map?.updateSize();
+      if (!this.fitted && this.box !== undefined && element.clientWidth > 0)
+      {
+        this.fitted = true;
+        this.zoomTo(this.box);
+      }
+    });
+    this.resizeObserver.observe(element);
+
     /* draw a box if we have one, and show it */
     this.draw();
-    if (this.box !== undefined)
+    if (this.box !== undefined && element.clientWidth > 0)
+    {
+      this.fitted = true;
       this.zoomTo(this.box);
+    }
+  }
+
+
+  /**
+   * Stop watching the map's size
+   */
+  public ngOnDestroy(): void
+  {
+    this.resizeObserver?.disconnect();
+    this.map?.setTarget(undefined);
   }
 
 
