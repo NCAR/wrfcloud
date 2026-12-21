@@ -21,7 +21,7 @@
             </mat-form-field>
         </div>
         <div class="edit-model-edit-mode-tabs-container">
-            <mat-tab-group class="edit-model-edit-mode-tabs" [(selectedIndex)]="tabIndex">
+            <mat-tab-group class="edit-model-edit-mode-tabs" [(selectedIndex)]="tabIndex" preserveContent>
                 <mat-tab label="Basic">
                     <mat-stepper linear="false" class="edit-model-stepper">
                         <!-- step 1: everything that is chosen from a list -->
@@ -102,6 +102,13 @@
                     </mat-stepper>
                 </mat-tab>
                 <mat-tab label="Advanced">
+                    <div class="edit-model-advanced-notice">
+                        <strong>These namelists are not created from the Basic tab.</strong>
+                        Any default namelist shown here is only an example. It does not match the domain or options
+                        chosen on the Basic tab. If you save from this tab, these namelists are used as written instead
+                        of the Basic settings. To get namelists that match your Basic setup, use Download Namelists on
+                        the Basic tab and load the files here.
+                    </div>
                     <div class="edit-model-config-field-container">
                         <input class="edit-model-config-hidden-file-input" type="file" id="wps-namelist-file" (change)="fileSelected($event, 'wps')">
                         <mat-form-field class="edit-model-config-field" appearance="outline">
