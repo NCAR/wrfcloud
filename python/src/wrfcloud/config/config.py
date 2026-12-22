@@ -1,5 +1,4 @@
 import math
-import copy
 import re
 from typing import List, Tuple, Union
 from collections import namedtuple
@@ -7,11 +6,11 @@ from collections import namedtuple
 import f90nml
 from wrfcloud.config.domains import DATA_SOURCES, DomainPlan, build_domains
 from wrfcloud.config.namelists import PHYSICS_SUITES, PROJECTIONS, make_wps_namelist_text, make_wrf_namelist_text
+from wrfcloud.dynamodb import DataObject
 from wrfcloud.jobs import LatLonPoint
-from wrfcloud.log import Logger
 
 
-class WrfConfig:
+class WrfConfig(DataObject):
     """
     Class to contain data representing a WRF model configuration
     """
@@ -27,8 +26,11 @@ class WrfConfig:
     BASIC_KEYS: List[str] = ['input_model', 'resolution', 'projection', 'physics_suite', 'domain']
     DOMAIN_KEYS: List[str] = ['south', 'north', 'west', 'east']
 
-    # list of fields to remove from the data
+    # list of fields to remove from the data before sending to the client
     SANITIZE_KEYS: List[str] = ['s3_key_geo_em', 's3_key_wrf_namelist', 's3_key_wps_namelist']
+
+    # the S3 keys are worked out from the name, so they cannot be set
+    READ_ONLY: List[str] = ['s3_key_geo_em', 's3_key_wrf_namelist', 's3_key_wps_namelist']
 
     # define a Domain type to store grid dimensions of a domain
     Domain = namedtuple('Domain', 'nx ny')
@@ -37,7 +39,7 @@ class WrfConfig:
         """
         Initialize the data values
         """
-        self.log: Logger = Logger(self.__class__.__name__)
+        super().__init__()
         self.name: Union[str, None] = None
         self.description: Union[str, None] = None
         self.wrf_namelist: Union[str, None] = None
@@ -79,35 +81,18 @@ class WrfConfig:
         Set the object's internal data values to match provided values in the dictionary
         :param data: New values for the object
         """
-        self.name = data['name'] if 'name' in data else None
-        self.description = data['description'] if 'description' in data else None
-        # configurations saved before basic mode existed have only namelists, which is advanced mode
-        self.mode = data['mode'] if 'mode' in data else WrfConfig.MODE_ADVANCED
-        self.basic = data['basic'] if 'basic' in data else None
-        self.wrf_namelist = data['wrf_namelist'] if 'wrf_namelist' in data else None
-        self.wps_namelist = data['wps_namelist'] if 'wps_namelist' in data else None
+        # a field that is not in the data gets its default.  Configurations saved before basic mode existed have only
+        # namelists, which is advanced mode.
+        self.name = None
+        self.description = None
+        self.mode = WrfConfig.MODE_ADVANCED
+        self.basic = None
+        self.wrf_namelist = None
+        self.wps_namelist = None
+        self.cores = 0
+        self._set_from_dict(data)
         self.domain_center = LatLonPoint(data['domain_center']) if 'domain_center' in data else None
         self.domain_size = data['domain_size'] if 'domain_size' in data else None
-        self.cores = data['cores'] if 'cores' in data else 0
-
-    @property
-    def sanitized_data(self) -> Union[dict, None]:
-        """
-        Remove any fields that should not be passed back to the user client
-        :return: Data dictionary with some fields redacted
-        """
-        # get a copy of the data dictionary
-        data = copy.deepcopy(self.data)
-
-        try:
-            # remove all the fields that should not be returned to the user
-            for field in self.SANITIZE_KEYS:
-                if field in data:
-                    data.pop(field)
-        except Exception as e:
-            self.log.error('Failed to sanitize WRF configuration data', e)
-            return None
-        return data
 
     @property
     def s3_key_wrf_namelist(self) -> str:
