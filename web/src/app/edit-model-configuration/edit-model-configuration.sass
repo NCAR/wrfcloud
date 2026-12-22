@@ -3,7 +3,7 @@
 
 .edit-model-config-container
   width: 100%
-  max-width: min(400px, 90vw)
+  max-width: min(760px, 90vw)
   max-height: 60vh
   overflow-y: auto
   overflow-x: hidden
@@ -119,3 +119,39 @@
     width: calc(60% - 24px)
     margin-right: 24px
     display: inline-block
+
+.edit-model-stepper
+  background: transparent
+
+.edit-model-step-buttons
+  display: flex
+  gap: 8px
+  margin-top: 8px
+
+.edit-model-option-description
+  display: block
+  font-size: 0.75rem
+  opacity: 0.7
+  line-height: 1.1
+
+.edit-model-problem
+  color: $text-warn
+  margin: 8px 4px 0 4px
+
+.edit-model-ok
+  margin: 8px 4px 0 4px
+  opacity: 0.8
+
+.edit-model-advanced-notice
+  margin: 12px 4px 16px 4px
+  padding: 12px 16px
+  border: 2px solid $text-warn
+  border-radius: 4px
+  background: rgba(255, 160, 0, 0.15)
+  font-size: 0.95rem
+  line-height: 1.4
+
+.edit-model-save-hint
+  margin: 0 16px 8px 16px
+  font-size: 0.85rem
+  opacity: 0.8

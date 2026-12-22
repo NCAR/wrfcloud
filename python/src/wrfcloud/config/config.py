@@ -1,24 +1,36 @@
 import math
-import copy
 import re
-from typing import List, Union
+from typing import List, Tuple, Union
 from collections import namedtuple
 
 import f90nml
+from wrfcloud.config.domains import DATA_SOURCES, DomainPlan, build_domains
+from wrfcloud.config.namelists import PHYSICS_SUITES, PROJECTIONS, make_wps_namelist_text, make_wrf_namelist_text
+from wrfcloud.dynamodb import DataObject
 from wrfcloud.jobs import LatLonPoint
-from wrfcloud.log import Logger
 
 
-class WrfConfig:
+class WrfConfig(DataObject):
     """
     Class to contain data representing a WRF model configuration
     """
     # list of all fields supported
-    ALL_KEYS: List[str] = ['name', 'description', 'wrf_namelist', 'wps_namelist', 'cores',
+    ALL_KEYS: List[str] = ['name', 'description', 'mode', 'basic', 'wrf_namelist', 'wps_namelist', 'cores',
                            's3_key_geo_em', 's3_key_wrf_namelist', 's3_key_wps_namelist']
 
-    # list of fields to remove from the data
+    # configuration modes: advanced uses namelists provided by the user, basic builds them from the choices in `basic`
+    MODE_BASIC: str = 'basic'
+    MODE_ADVANCED: str = 'advanced'
+
+    # fields of the `basic` dictionary
+    BASIC_KEYS: List[str] = ['input_model', 'resolution', 'projection', 'physics_suite', 'domain']
+    DOMAIN_KEYS: List[str] = ['south', 'north', 'west', 'east']
+
+    # list of fields to remove from the data before sending to the client
     SANITIZE_KEYS: List[str] = ['s3_key_geo_em', 's3_key_wrf_namelist', 's3_key_wps_namelist']
+
+    # the S3 keys are worked out from the name, so they cannot be set
+    READ_ONLY: List[str] = ['s3_key_geo_em', 's3_key_wrf_namelist', 's3_key_wps_namelist']
 
     # define a Domain type to store grid dimensions of a domain
     Domain = namedtuple('Domain', 'nx ny')
@@ -27,11 +39,13 @@ class WrfConfig:
         """
         Initialize the data values
         """
-        self.log: Logger = Logger(self.__class__.__name__)
+        super().__init__()
         self.name: Union[str, None] = None
         self.description: Union[str, None] = None
         self.wrf_namelist: Union[str, None] = None
         self.wps_namelist: Union[str, None] = None
+        self.mode: str = WrfConfig.MODE_ADVANCED
+        self.basic: Union[dict, None] = None
         self._domain_center: Union[LatLonPoint, None] = None
         self._domain_size_ew_meters: Union[int, None] = None
         self._domain_size_ns_meters: Union[int, None] = None
@@ -49,6 +63,7 @@ class WrfConfig:
         return {
             'name': self.name,
             'description': self.description,
+            'mode': self.mode,
             's3_key_geo_em': self.s3_key_geo_em,
             's3_key_wrf_namelist': self.s3_key_wrf_namelist,
             's3_key_wps_namelist': self.s3_key_wps_namelist,
@@ -56,7 +71,8 @@ class WrfConfig:
             'wps_namelist': self.wps_namelist,
             'domain_center': self.domain_center.data if self.domain_center is not None else None,
             'domain_size': self.domain_size if self.domain_size is not None else None,
-            'cores': self._cores
+            'cores': self._cores,
+            **({'basic': self.basic} if self.basic is not None else {})
         }
 
     @data.setter
@@ -65,32 +81,18 @@ class WrfConfig:
         Set the object's internal data values to match provided values in the dictionary
         :param data: New values for the object
         """
-        self.name = data['name'] if 'name' in data else None
-        self.description = data['description'] if 'description' in data else None
-        self.wrf_namelist = data['wrf_namelist'] if 'wrf_namelist' in data else None
-        self.wps_namelist = data['wps_namelist'] if 'wps_namelist' in data else None
+        # a field that is not in the data gets its default.  Configurations saved before basic mode existed have only
+        # namelists, which is advanced mode.
+        self.name = None
+        self.description = None
+        self.mode = WrfConfig.MODE_ADVANCED
+        self.basic = None
+        self.wrf_namelist = None
+        self.wps_namelist = None
+        self.cores = 0
+        self._set_from_dict(data)
         self.domain_center = LatLonPoint(data['domain_center']) if 'domain_center' in data else None
         self.domain_size = data['domain_size'] if 'domain_size' in data else None
-        self.cores = data['cores'] if 'cores' in data else 0
-
-    @property
-    def sanitized_data(self) -> Union[dict, None]:
-        """
-        Remove any fields that should not be passed back to the user client
-        :return: Data dictionary with some fields redacted
-        """
-        # get a copy of the data dictionary
-        data = copy.deepcopy(self.data)
-
-        try:
-            # remove all the fields that should not be returned to the user
-            for field in self.SANITIZE_KEYS:
-                if field in data:
-                    data.pop(field)
-        except Exception as e:
-            self.log.error('Failed to sanitize WRF configuration data', e)
-            return None
-        return data
 
     @property
     def s3_key_wrf_namelist(self) -> str:
@@ -115,6 +117,27 @@ class WrfConfig:
         :return: S3 key
         """
         return f'configurations/{self.name}/geo_em.d01.nc'
+
+    def s3_key_geo_em_domain(self, domain: int) -> str:
+        """
+        Get the S3 key for the geo grid file of one domain
+        :param domain: Domain number, 1 is the outermost domain
+        :return: S3 key
+        """
+        return f'configurations/{self.name}/geo_em.d{domain:02d}.nc'
+
+    @property
+    def domain_count(self) -> int:
+        """
+        Get the number of domains, from max_dom in the WPS namelist
+        :return: Number of domains (1 if it cannot be read)
+        """
+        try:
+            max_dom = f90nml.reads(self.wps_namelist).get('share', {}).get('max_dom', 1)
+            return int(max_dom[0] if isinstance(max_dom, list) else max_dom)
+        except Exception as e:
+            self.log.error('Failed to read max_dom from namelist.wps', e)
+            return 1
 
     @property
     def cores(self) -> int:
@@ -191,9 +214,15 @@ class WrfConfig:
             nx: int = geogrid.get('e_we', 0)
             ny: int = geogrid.get('e_sn', 0)
 
-            # get first nx/ny values if a list of values are set
-            nx = nx[0] if isinstance(nx, list) else nx
-            ny = ny[0] if isinstance(ny, list) else ny
+            # the domain is the innermost one.  dx/dy in namelist.wps is for the outermost domain, and each nest is
+            # finer by its parent_grid_ratio
+            ratios = geogrid.get('parent_grid_ratio', 1)
+            ratios = ratios if isinstance(ratios, list) else [ratios]
+            for ratio in ratios[1:]:
+                dx /= ratio
+                dy /= ratio
+            nx = nx[-1] if isinstance(nx, list) else nx
+            ny = ny[-1] if isinstance(ny, list) else ny
 
             # convert degrees to meters for lat/lon projections -- does not need to be exact
             if projection == 'lat-lon':
@@ -222,7 +251,58 @@ class WrfConfig:
         if match is None:
             self.log.error(f'name is invalid: {self.name}')
             return False
+        if self.mode not in (WrfConfig.MODE_BASIC, WrfConfig.MODE_ADVANCED):
+            self.log.error(f'mode is invalid: {self.mode}')
+            return False
         return True
+
+    def build_basic(self) -> Tuple[Union[DomainPlan, None], List[str]]:
+        """
+        In basic mode, build the nested domains and the WPS/WRF namelists from the choices in `basic`, and set the
+        namelists on this configuration.  Does nothing in advanced mode.
+        :return: The domain plan (None if the choices are incomplete) and a list of messages for the user
+        """
+        if self.mode != WrfConfig.MODE_BASIC:
+            return None, []
+
+        basic = self.basic or {}
+        errors: List[str] = []
+        missing = [key for key in WrfConfig.BASIC_KEYS if key not in basic]
+        if missing:
+            return None, [f'Missing basic configuration setting: {", ".join(missing)}.']
+        box = basic['domain'] if isinstance(basic['domain'], dict) else {}
+        if any(key not in box for key in WrfConfig.DOMAIN_KEYS):
+            return None, ['The domain must have south, north, west and east boundaries.']
+
+        # each choice must be one of the offered options
+        data_source = DATA_SOURCES.get(basic['input_model'])
+        if data_source is None:
+            errors.append(f'Unknown input model: {basic["input_model"]}.')
+        elif min(abs(res - basic['resolution']) for res in data_source.resolutions_m) > 1:
+            errors.append(f'The resolution {basic["resolution"]} m is not available for {basic["input_model"]}.')
+        if basic['projection'] not in PROJECTIONS:
+            errors.append(f'Unknown projection: {basic["projection"]}.')
+        if basic['physics_suite'] not in PHYSICS_SUITES:
+            errors.append(f'Unknown physics suite: {basic["physics_suite"]}.')
+        if errors:
+            return None, errors
+
+        try:
+            bounds = {key: float(box[key]) for key in WrfConfig.DOMAIN_KEYS}
+        except (TypeError, ValueError):
+            return None, ['The domain boundaries must be numbers.']
+
+        plan = build_domains(resolution_m=basic['resolution'], data_source=basic['input_model'], **bounds)
+        if not plan.valid:
+            return plan, [problem.message for problem in plan.problems]
+
+        self.wps_namelist = make_wps_namelist_text(plan, basic['projection'])
+        self.wrf_namelist = make_wrf_namelist_text(plan, basic['physics_suite'])
+        # forget values computed from any earlier namelists
+        self._domain_center = None
+        self._domain_size_ew_meters = None
+        self._domain_size_ns_meters = None
+        return plan, []
 
     def _calculate_optimal_core_count(self) -> int:
         """
@@ -243,10 +323,6 @@ class WrfConfig:
         elif not isinstance(nx, list):
             self.log.warn('Could not read e_we/e_sn from WPS namelist')
             return 96
-
-        # TODO: using first domain only. when adding support for multiple domains, remove subset of list
-        nx = nx[0:1]
-        ny = ny[0:1]
 
         domain_list = [WrfConfig.Domain(x, y) for x, y in zip(nx, ny)]
         core_estimate = self._estimate_core_count(domain_list)

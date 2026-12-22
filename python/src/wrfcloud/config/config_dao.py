@@ -52,13 +52,11 @@ class ConfigDao(DynamoDao):
         # deep copy the configuration data
         config_data = config.data
 
-        # save the namelists to S3
-        if 'wrf_namelist' in config_data:
-            wrf_namelist: str = config_data.pop('wrf_namelist')
-            ok = ok and self._save_namelist(config.s3_key_wrf_namelist, wrf_namelist)
-        if 'wps_namelist' in config_data:
-            wps_namelist: str = config_data.pop('wps_namelist')
-            ok = ok and self._save_namelist(config.s3_key_wps_namelist, wps_namelist)
+        # save the namelists to S3 (basic mode stores only the recipe, see _drop_generated_values)
+        if config.mode == WrfConfig.MODE_BASIC:
+            self._drop_generated_values(config_data)
+        else:
+            ok = self._save_namelists(config, config_data)
 
         # save the item to the database
         return ok and super().put_item(config_data)
@@ -82,9 +80,12 @@ class ConfigDao(DynamoDao):
         # build a new config object
         config = WrfConfig(data)
 
-        # load the namelists from S3
-        self._load_namelist(config, config.s3_key_wrf_namelist)
-        self._load_namelist(config, config.s3_key_wps_namelist)
+        # get the namelists: made now from the basic settings, or loaded from S3
+        if config.mode == WrfConfig.MODE_BASIC:
+            self._generate_namelists(config)
+        else:
+            self._load_namelist(config, config.s3_key_wrf_namelist)
+            self._load_namelist(config, config.s3_key_wps_namelist)
 
         return config
 
@@ -96,10 +97,16 @@ class ConfigDao(DynamoDao):
         # Convert a list of items into a list of User objects
         configs: List[WrfConfig] = [WrfConfig(item) for item in super().get_all_items()]
 
-        # Load namelists from S3
-        tpe = ThreadPoolExecutor(max_workers=min(200, 2*len(configs)))
-        futures: List[Future] = [tpe.submit(self._load_namelist, config, config.s3_key_wrf_namelist) for config in configs]
-        futures += [tpe.submit(self._load_namelist, config, config.s3_key_wps_namelist) for config in configs]
+        # Make the namelists of basic configurations from their settings
+        for config in configs:
+            if config.mode == WrfConfig.MODE_BASIC:
+                self._generate_namelists(config)
+
+        # Load the namelists of the other configurations from S3
+        stored: List[WrfConfig] = [config for config in configs if config.mode != WrfConfig.MODE_BASIC]
+        tpe = ThreadPoolExecutor(max_workers=max(1, min(200, 2*len(stored))))
+        futures: List[Future] = [tpe.submit(self._load_namelist, config, config.s3_key_wrf_namelist) for config in stored]
+        futures += [tpe.submit(self._load_namelist, config, config.s3_key_wps_namelist) for config in stored]
         for future in futures:
             future.result()
 
@@ -117,13 +124,14 @@ class ConfigDao(DynamoDao):
         # deep copy the configuration data
         config_data = config.data
 
-        # save the namelists to S3
-        if 'wrf_namelist' in config_data:
-            wrf_namelist: str = config_data.pop('wrf_namelist')
-            ok = ok and self._save_namelist(config.s3_key_wrf_namelist, wrf_namelist)
-        if 'wps_namelist' in config_data:
-            wps_namelist: str = config_data.pop('wps_namelist')
-            ok = ok and self._save_namelist(config.s3_key_wps_namelist, wps_namelist)
+        # save the namelists to S3.  A basic configuration stores only the recipe, so the namelists of an earlier
+        # advanced configuration of the same name are removed: they would never be read, and would only confuse.
+        if config.mode == WrfConfig.MODE_BASIC:
+            self._drop_generated_values(config_data)
+            ok = self._delete_namelist(config.s3_key_wrf_namelist)
+            ok = ok and self._delete_namelist(config.s3_key_wps_namelist)
+        else:
+            ok = self._save_namelists(config, config_data)
 
         # save the item to the database
         return ok and super().update_item(config_data)
@@ -150,6 +158,42 @@ class ConfigDao(DynamoDao):
             self.table_definition['attribute_definitions'],
             self.table_definition['key_schema']
         )
+
+    def _save_namelists(self, config: WrfConfig, config_data: dict) -> bool:
+        """
+        Move the namelists out of the configuration data and save them to S3
+        :param config: The configuration (for the S3 keys)
+        :param config_data: The configuration data, which loses its namelists
+        :return: True if successfully saved, otherwise False
+        """
+        ok = True
+        if 'wrf_namelist' in config_data:
+            wrf_namelist: str = config_data.pop('wrf_namelist')
+            ok = ok and self._save_namelist(config.s3_key_wrf_namelist, wrf_namelist)
+        if 'wps_namelist' in config_data:
+            wps_namelist: str = config_data.pop('wps_namelist')
+            ok = ok and self._save_namelist(config.s3_key_wps_namelist, wps_namelist)
+        return ok
+
+    @staticmethod
+    def _drop_generated_values(config_data: dict) -> None:
+        """
+        Remove what a basic configuration does not store: the namelists and the domain center and size computed from
+        them.  Those are made from the `basic` settings whenever the configuration is loaded, so that a change to the
+        system (the physics of a suite, say) applies to configurations saved earlier.
+        :param config_data: The configuration data, which loses the generated values
+        """
+        for key in ('wrf_namelist', 'wps_namelist', 'domain_center', 'domain_size'):
+            config_data.pop(key, None)
+
+    def _generate_namelists(self, config: WrfConfig) -> None:
+        """
+        Make the namelists of a basic configuration from its settings
+        :param config: A basic configuration, which gets its namelists set
+        """
+        _, messages = config.build_basic()
+        if messages:
+            self.log.error(f'Cannot make the namelists for configuration {config.name}: {" ".join(messages)}')
 
     def _save_namelist(self, namelist_key: str, namelist_data: str) -> bool:
         """

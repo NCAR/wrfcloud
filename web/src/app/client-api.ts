@@ -449,6 +449,25 @@ export class ClientApi
 
 
   /**
+   * Send a request to build a basic model configuration without saving it
+   *
+   * @param requestData
+   * @param responseHandler
+   */
+  public sendPreviewModelConfiguration(requestData: PreviewModelConfigurationRequest, responseHandler: Function): void
+  {
+    /* create the API request */
+    const request: ApiRequest = {
+      action: 'PreviewModelConfiguration',
+      data: requestData,
+    };
+
+    /* send the API request */
+    this.sendRequest(request, responseHandler, true);
+  }
+
+
+  /**
    * Send a request to delete a model configuration
    *
    * @param requestData
@@ -1121,6 +1140,53 @@ export interface ModelConfiguration
   cores: number;
   domain_center?: LatLonPoint;
   domain_size?: number[];
+  mode?: 'basic' | 'advanced';  /* configurations saved before basic mode existed have no mode: they are advanced */
+  basic?: BasicConfiguration;
+}
+
+/**
+ * The choices a user makes in basic mode; the server builds the nested domains and the namelists from them
+ */
+export interface BasicConfiguration
+{
+  input_model: string;
+  resolution: number;  /* grid spacing of the innermost domain in meters */
+  projection: string;  /* 'tropical' or 'mid-latitude' */
+  physics_suite: string;
+  domain: {south: number, north: number, west: number, east: number};
+}
+
+/**
+ * One of the nested domains built by the server, outermost first
+ */
+export interface NestedDomain
+{
+  domain_id: number;
+  parent_id: number;
+  parent_grid_ratio: number;
+  dx: number;
+  e_we: number;
+  e_sn: number;
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+}
+
+export interface PreviewModelConfigurationRequest
+{
+  model_config: ModelConfiguration;
+}
+
+export interface PreviewModelConfigurationResponse extends ApiResponse
+{
+  data: {
+    domains: Array<NestedDomain>;
+    problems: Array<{message: string, domain_id: number|null}>;
+    wps_namelist?: string;
+    wrf_namelist?: string;
+    cores?: number;
+  }
 }
 
 export interface ListModelConfigurationsRequest

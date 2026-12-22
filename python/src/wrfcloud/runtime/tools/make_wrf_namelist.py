@@ -47,7 +47,10 @@ def make_wrf_namelist(job: WrfJob, nml_file: str = None) -> Namelist:
     log.debug('Writing domain-independent time_control variables')
     namelist['time_control']['run_hours'] = int(job.run_hours)
     namelist['time_control']['interval_seconds'] = int(job.input_freq_sec)
-    namelist['time_control']['history_interval'] = int(job.output_freq_min)
+    # history_interval is per domain: a single value would apply to the first domain only.  Only the innermost domain's
+    # wrfout files are used (UPP, derived fields and GeoJSON all read it), so the outer domains write none (0).
+    max_dom = namelist['domains']['max_dom'][0]
+    namelist['time_control']['history_interval'] = [0] * (max_dom - 1) + [int(job.output_freq_min)]
 
     log.debug('Writing WRF namelist file')
     f90nml.write(namelist, 'namelist.input')

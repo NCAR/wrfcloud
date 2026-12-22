@@ -89,6 +89,8 @@ maintainer:
       package: wrfcloud.api.actions
     - action: UpdateModelConfiguration
       package: wrfcloud.api.actions
+    - action: PreviewModelConfiguration
+      package: wrfcloud.api.actions
     - action: CancelJob
       package: wrfcloud.api.actions
     - action: DeleteJob
@@ -131,6 +133,8 @@ admin:
     - action: DeleteModelConfiguration
       package: wrfcloud.api.actions
     - action: UpdateModelConfiguration
+      package: wrfcloud.api.actions
+    - action: PreviewModelConfiguration
       package: wrfcloud.api.actions
     - action: CancelJob
       package: wrfcloud.api.actions
