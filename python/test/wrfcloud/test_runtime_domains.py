@@ -141,3 +141,69 @@ def test_only_the_innermost_domain_writes_history_files(tmp_path, domains, monke
     namelist = make_wrf_namelist(job)
     assert namelist['time_control']['history_interval'] == [0] * (domains - 1) + [60]
     assert len(namelist['time_control']['start_hour']) == domains
+
+
+# --- the namelists are made from the saved settings when the job starts, so the domains can change after geogrid ran
+
+def _prepared_geogrid(tmp_path, box: dict) -> GeoGrid:
+    """
+    A GeoGrid that has read a namelist.wps made for the box
+    """
+    geogrid = _geogrid(tmp_path, 3)
+    plan = build_domains(resolution_m=1111.1, **box)
+    (tmp_path / 'static' / 'namelist.wps').write_text(make_wps_namelist_text(plan, 'tropical'))
+    (tmp_path / 'geogrid').mkdir()
+    geogrid._update_and_write_namelist()
+    return geogrid
+
+
+def _s3_with_fingerprint(saved):
+    from unittest.mock import MagicMock
+    s3 = MagicMock()
+    if saved is None:
+        s3.get_object.side_effect = Exception('NoSuchKey')
+    else:
+        s3.get_object.return_value = {'Body': MagicMock(read=lambda: saved.encode())}
+    return s3
+
+
+def test_geo_em_files_are_stale_only_when_the_saved_fingerprint_differs(tmp_path):
+    geogrid = _prepared_geogrid(tmp_path, KANSAS)
+    same = geogrid._fingerprint()
+    other = _prepared_geogrid(tmp_path / 'other', {**KANSAS, 'east': -90.0})._fingerprint() \
+        if (tmp_path / 'other').mkdir() is None else None
+    assert same != other
+    for saved, stale in ((same, False), (other, True), (None, False)):    # no fingerprint: made before it existed
+        with patch('wrfcloud.runtime.geogrid.get_aws_session') as session:
+            session.return_value.client.return_value = _s3_with_fingerprint(saved)
+            assert geogrid._geo_em_files_are_stale() is stale
+
+
+def test_stale_geo_em_files_are_replaced_by_running_geogrid_again(tmp_path):
+    geogrid = _prepared_geogrid(tmp_path, KANSAS)
+    static = tmp_path / 'static'
+    for domain in (1, 2, 3):
+        (static / f'geo_em.d0{domain}.nc').write_text('old')
+    with patch('wrfcloud.runtime.geogrid.get_aws_session') as session, \
+            patch.object(geogrid, '_all_geo_em_files_exist_s3', return_value=True) as from_s3, \
+            patch.object(geogrid, '_setup_geogrid'), patch.object(geogrid, '_get_input_file', return_value=True), \
+            patch.object(geogrid, '_run_geogrid', return_value=True) as run_geogrid, \
+            patch.object(geogrid, '_move_geo_em_to_static'), patch.object(geogrid, '_upload_geo_em_to_s3', return_value=True), \
+            patch.object(geogrid, '_upload_fingerprint_to_s3', return_value=True) as save_fingerprint:
+        session.return_value.client.return_value = _s3_with_fingerprint('fingerprint of different domains')
+        assert geogrid.run()
+    run_geogrid.assert_called_once()
+    from_s3.assert_not_called()
+    save_fingerprint.assert_called_once()
+    assert not list(static.glob('geo_em.d*.nc'))
+
+
+def test_run_fails_clearly_when_a_basic_configuration_cannot_make_its_namelists(tmp_path):
+    from wrfcloud.log import ModelProcessError
+    from wrfcloud.runtime import run
+    config = WrfConfig({'name': 'kansas', 'mode': 'basic', 'basic': {}})
+    config.build_basic()
+    job = SimpleNamespace(static_dir=str(tmp_path / 'static'), configuration_name='kansas')
+    with patch.object(run, 'get_config_from_system', return_value=config):
+        with pytest.raises(ModelProcessError, match='namelists for configuration kansas'):
+            run._load_model_configuration(job)

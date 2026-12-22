@@ -1,5 +1,7 @@
 import os
 import io
+import json
+import hashlib
 import tarfile
 import glob
 import requests
@@ -18,6 +20,11 @@ class GeoGrid(Process):
     GeoGrid executable filename
     """
     EXE = 'geogrid.exe'
+
+    """
+    Name of the S3 object that records the domains the geo_em files were made from
+    """
+    FINGERPRINT_FILE = 'geo_em.fingerprint'
 
     def __init__(self, job: WrfJob):
         """
@@ -51,13 +58,22 @@ class GeoGrid(Process):
         self.expected_output = [os.path.join(self.config_dir, f'geo_em.d{domain:02}.nc')
                                 for domain in range(1, self.num_domains + 1)]
 
+        # a basic configuration's namelist is made when the job starts, so the domains can change after the geo_em
+        # files were made.  Files made from different domains cannot be used.
+        stale: bool = self._geo_em_files_are_stale()
+        if stale:
+            self.log.info('The domains changed since the geo_em files were made. Running geogrid again')
+            for path in self.expected_output:
+                if os.path.exists(path):
+                    os.remove(path)
+
         # if the geo_em files for all domains already exist, skip running geogrid
         if self._all_geo_em_files_exist_local():
             self.log.info('geo_em files already exist locally. Skip running geogrid')
             return True
 
         # if geo_em files exist on S3, download them and skip running geogrid
-        if self._all_geo_em_files_exist_s3():
+        if not stale and self._all_geo_em_files_exist_s3():
             self.log.info('geo_em files already exist on S3. Skip running geogrid')
             return True
 
@@ -79,6 +95,50 @@ class GeoGrid(Process):
         if not self._upload_geo_em_to_s3():
             return False
 
+        return self._upload_fingerprint_to_s3()
+
+    def _fingerprint(self) -> str:
+        """
+        Summarize the settings that decide what the geo_em files contain: the &geogrid settings and the number of
+        domains.  The geog data path and the opt_ settings are left out because they are not about the domains.
+        :returns: A hash of the settings
+        """
+        settings = {key: value for key, value in self.namelist['geogrid'].items()
+                    if key != 'geog_data_path' and not key.startswith('opt_')} if 'geogrid' in self.namelist else {}
+        text: str = json.dumps({'max_dom': self.num_domains, 'geogrid': settings}, sort_keys=True, default=str)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    @property
+    def _fingerprint_key(self) -> str:
+        """
+        The S3 key of the fingerprint saved with the geo_em files
+        """
+        return f'configurations/{self.run_name}/{GeoGrid.FINGERPRINT_FILE}'
+
+    def _geo_em_files_are_stale(self) -> bool:
+        """
+        Were the geo_em files saved for this configuration made from different domains?  Files saved before the
+        fingerprint existed have none, and are assumed to match, as they always were.
+        :returns: True if a fingerprint was saved with the files and it differs from the current domains
+        """
+        try:
+            s3 = get_aws_session().client('s3')
+            saved: str = s3.get_object(Bucket=self.bucket_name, Key=self._fingerprint_key)['Body'].read().decode()
+        except Exception:
+            return False
+        return saved.strip() != self._fingerprint()
+
+    def _upload_fingerprint_to_s3(self) -> bool:
+        """
+        Save the fingerprint of the domains the geo_em files were made from
+        :returns: True if saved to S3, False if not
+        """
+        try:
+            s3 = get_aws_session().client('s3')
+            s3.put_object(Bucket=self.bucket_name, Key=self._fingerprint_key, Body=self._fingerprint().encode())
+        except Exception as e:
+            self.log.error('Failed to write the geo_em fingerprint to S3', e)
+            return False
         return True
 
     def _parse_error_logs(self) -> None:

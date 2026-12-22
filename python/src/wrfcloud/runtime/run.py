@@ -161,6 +161,10 @@ def _load_model_configuration(job: WrfJob) -> WrfConfig:
     # load the configuration data
     config: WrfConfig = get_config_from_system(job.configuration_name)
 
+    # a basic configuration makes its namelists when it is loaded, which fails if its settings are no longer valid
+    if not config.wrf_namelist or not config.wps_namelist:
+        raise ModelProcessError(f'Could not get the namelists for configuration {job.configuration_name}.')
+
     # write out the namelist files
     os.makedirs(job.static_dir, exist_ok=True)
     with open(f'{job.static_dir}/namelist.input', 'w') as wrf_namelist:

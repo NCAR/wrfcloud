@@ -127,3 +127,93 @@ def test_dynamodb_update_expressions_use_placeholders_for_attribute_names():
     assert dao._make_expression_attribute_names(data, remove=False) == {'#mode': 'mode', '#description': 'description'}
     assert dao._make_expression_attribute_names(data, remove=True) == {'#cores': 'cores'}
     assert set(dao._make_expression_attribute_values(data)) == {':mode', ':description'}
+
+
+# --- basic configurations store the recipe, not the namelists ---
+
+def _dao():
+    """
+    A ConfigDao that does not need AWS: DynamoDB and S3 are replaced by mocks
+    """
+    import os
+    from unittest.mock import patch
+    from wrfcloud.config.config_dao import ConfigDao
+    with patch.dict(os.environ, {'CONFIG_TABLE_NAME': 'table', 'WRFCLOUD_BUCKET': 'bucket'}):
+        return ConfigDao()
+
+
+def test_basic_configuration_is_saved_without_namelists():
+    from unittest.mock import patch
+    dao = _dao()
+    config = _config()
+    config.build_basic()
+    with patch.object(dao, '_save_namelist') as save, patch.object(dao, '_delete_namelist', return_value=True), \
+            patch('wrfcloud.dynamodb.DynamoDao.put_item', return_value=True) as put, \
+            patch('wrfcloud.dynamodb.DynamoDao.update_item', return_value=True) as update:
+        assert dao.add_config(config)
+        assert dao.update_config(config)
+    save.assert_not_called()
+    for stored in (put.call_args.args[0], update.call_args.args[0]):
+        assert stored['mode'] == 'basic' and stored['basic'] == BASIC
+        assert not {'wps_namelist', 'wrf_namelist', 'domain_center', 'domain_size'} & set(stored)
+
+
+def test_updating_to_basic_removes_the_namelists_of_an_advanced_configuration():
+    from unittest.mock import patch
+    dao = _dao()
+    with patch.object(dao, '_delete_namelist', return_value=True) as delete, \
+            patch('wrfcloud.dynamodb.DynamoDao.update_item', return_value=True):
+        assert dao.update_config(_config())
+    assert [call.args[0] for call in delete.call_args_list] == [
+        'configurations/kansas/namelist.input', 'configurations/kansas/namelist.wps']
+
+
+def test_advanced_configuration_still_saves_its_namelists():
+    from unittest.mock import patch
+    dao = _dao()
+    config = WrfConfig({'name': 'old', 'wps_namelist': '&share\n/', 'wrf_namelist': '&domains\n/'})
+    with patch.object(dao, '_save_namelist', return_value=True) as save, \
+            patch('wrfcloud.dynamodb.DynamoDao.put_item', return_value=True) as put:
+        assert dao.add_config(config)
+    assert [call.args[0] for call in save.call_args_list] == [
+        'configurations/old/namelist.input', 'configurations/old/namelist.wps']
+    assert 'wps_namelist' not in put.call_args.args[0]
+
+
+def test_loading_a_basic_configuration_makes_the_namelists_from_the_current_code():
+    from unittest.mock import patch
+    from wrfcloud.config import namelists
+    dao = _dao()
+    stored = {'name': 'kansas', 'description': 'x', 'mode': 'basic', 'basic': BASIC, 'cores': 0}
+    # the saved record has no namelists, and S3 is never asked for them
+    with patch('wrfcloud.dynamodb.DynamoDao.get_item', return_value=copy.deepcopy(stored)), \
+            patch.object(dao, '_load_namelist') as load:
+        before = dao.get_config_by_name('kansas')
+        # the system changes after the configuration was saved: the tropical suite now uses a different scheme
+        with patch.dict(namelists.PHYSICS_SUITES['tropical'], {'mp_physics': 10}), \
+                patch.dict(namelists.PHYSICS_SUITES, {'convection-permitting': namelists.PHYSICS_SUITES['tropical']}):
+            after = dao.get_config_by_name('kansas')
+    load.assert_not_called()
+    assert f90nml.reads(before.wrf_namelist)['physics']['mp_physics'][0] == 8
+    assert f90nml.reads(after.wrf_namelist)['physics']['mp_physics'][0] == 10
+
+
+def test_loading_all_configurations_mixes_generated_and_stored_namelists():
+    from unittest.mock import patch
+    dao = _dao()
+    items = [{'name': 'kansas', 'mode': 'basic', 'basic': BASIC}, {'name': 'old', 'wps_namelist': 'x'}]
+    with patch('wrfcloud.dynamodb.DynamoDao.get_all_items', return_value=items), \
+            patch.object(dao, '_load_namelist') as load:
+        configs = dao.get_all_configs()
+    assert [call.args[1] for call in load.call_args_list] == [
+        'configurations/old/namelist.input', 'configurations/old/namelist.wps']
+    assert f90nml.reads(configs[0].wps_namelist)['share']['max_dom'] == 3
+
+
+def test_basic_configuration_that_is_no_longer_valid_has_no_namelists():
+    from unittest.mock import patch
+    dao = _dao()
+    bad = {'name': 'kansas', 'mode': 'basic', 'basic': {**BASIC, 'physics_suite': 'retired-suite'}}
+    with patch('wrfcloud.dynamodb.DynamoDao.get_item', return_value=bad):
+        config = dao.get_config_by_name('kansas')
+    assert config.wps_namelist is None and config.wrf_namelist is None
